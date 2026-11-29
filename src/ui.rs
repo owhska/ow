@@ -1,7 +1,7 @@
 //! Rendering with ratatui: text area, git gutter, mode line, echo area.
 use crate::buffer::*;
 use crate::editor::*;
-use crate::syntax::{is_solar_theme, terminal_theme_style};
+use crate::syntax::{is_greige_theme, is_solar_theme, terminal_theme_style};
 use crate::syntax::palette::*;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -520,7 +520,10 @@ fn render_window(
                         line_index + 1,
                         width = line_number_width - 1
                     );
-                    let number_style = if is_solar_theme() && is_active && line_index == cursor.line {
+                    let number_style = if (is_solar_theme() || is_greige_theme())
+                        && is_active
+                        && line_index == cursor.line
+                    {
                         fg(c(FG))
                     } else {
                         fg(c(DIM))
@@ -541,7 +544,11 @@ fn render_window(
                 &overlays,
             );
 
-            if is_active && is_solar_theme() && cursor.line == line_index && cursor.col == line_length {
+            if is_active
+                && (is_solar_theme() || is_greige_theme())
+                && cursor.line == line_index
+                && cursor.col == line_length
+            {
                 let cursor_column = display_col(&line, cursor.col, tab_width);
                 let segment_start = if editor.wrap { segment_left } else { left };
                 if cursor_column >= segment_start && cursor_column <= segments[segment_index].1 {

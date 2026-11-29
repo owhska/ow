@@ -25,6 +25,7 @@ fn themes() -> &'static ThemeSet {
         ts.themes.insert(CUSTOM.to_string(), custom_theme());
         ts.themes.insert(VIM_DEFAULT_LIGHT.to_string(), vim_default_light_theme());
         ts.themes.insert(SOLAR.to_string(), solar_theme());
+        ts.themes.insert(GREIGE.to_string(), greige_theme());
         ts
     })
 }
@@ -37,6 +38,7 @@ fn resolve_theme_name(name: &str, themes: &ThemeSet) -> Option<String> {
         "light" => "InspiredGitHub",
         "vim-light" | "vim default light" => VIM_DEFAULT_LIGHT,
         "solar" => SOLAR,
+        "greige" => GREIGE,
         _ => name,
     };
     themes.themes.contains_key(resolved).then(|| resolved.to_string())
@@ -120,7 +122,23 @@ pub mod palette {
 
     /// Palette entry -> terminal colour (truecolor or nearest of 256).
     pub fn c(rgb: Rgb) -> Color {
-        let rgb = if super::is_solar_theme() {
+        let rgb = if super::is_greige_theme() {
+            match rgb {
+                FG => (0x1A, 0x1B, 0x18),
+                DIM => (0x3C, 0x3B, 0x37),
+                KEYWORD => (0xAF, 0x27, 0x81),
+                FUNC => (0x00, 0x80, 0x00),
+                STRING => (0x14, 0x29, 0x00),
+                TYPE => (0x3C, 0x3B, 0x37),
+                CONST => (0xFF, 0x00, 0x00),
+                SPECIAL => (0x3C, 0x3B, 0x37),
+                ERROR => (0x3C, 0x3B, 0x37),
+                INFO => (0x00, 0x80, 0x00),
+                SEL => (0xD6, 0xC5, 0xA9),
+                LINE => (0xBF, 0xB7, 0xB1),
+                _ => rgb,
+            }
+        } else if super::is_solar_theme() {
             match rgb {
                 FG => (0, 0, 0),
                 DIM => (64, 64, 64),
@@ -159,7 +177,13 @@ pub mod palette {
     }
 
     pub fn status_line_style(active: bool) -> Style {
-        if super::is_solar_theme() {
+        if super::is_greige_theme() {
+            if active {
+                Style::default().fg(super::rgb(0x1A, 0x1B, 0x18)).bg(super::rgb(0xA7, 0x9F, 0x97))
+            } else {
+                Style::default().fg(super::rgb(0x1A, 0x1B, 0x18)).bg(super::rgb(0x9B, 0x93, 0x8B))
+            }
+        } else if super::is_solar_theme() {
             if active {
                 Style::default().fg(Color::Black).bg(super::rgb(128, 255, 160))
             } else {
@@ -173,7 +197,9 @@ pub mod palette {
     }
 
     pub fn menu_selected_style() -> Style {
-        if super::is_solar_theme() {
+        if super::is_greige_theme() {
+            Style::default().fg(super::rgb(0x1A, 0x1B, 0x18)).bg(super::rgb(0xD8, 0xC7, 0xAD))
+        } else if super::is_solar_theme() {
             Style::default().fg(Color::Black).bg(super::rgb(128, 255, 160))
         } else {
             Style::default().fg(c(FG)).bg(c(SEL))
@@ -181,7 +207,9 @@ pub mod palette {
     }
 
     pub fn cursor_style() -> Style {
-        if super::is_solar_theme() {
+        if super::is_greige_theme() {
+            Style::default().fg(super::rgb(0xBF, 0xB7, 0xB1)).bg(super::rgb(0x3C, 0x3B, 0x37))
+        } else if super::is_solar_theme() {
             Style::default().fg(Color::Black).bg(super::rgb(128, 255, 160))
         } else {
             Style::default()
@@ -189,7 +217,9 @@ pub mod palette {
     }
 
     pub fn search_bg() -> Color {
-        if super::is_solar_theme() {
+        if super::is_greige_theme() {
+            super::rgb(0xE5, 0xDA, 0xC8)
+        } else if super::is_solar_theme() {
             super::rgb(128, 255, 160)
         } else if super::is_vim_default_light() {
             Color::Indexed(11)
@@ -199,7 +229,9 @@ pub mod palette {
     }
 
     pub fn git_unstaged_color() -> Color {
-        if super::is_solar_theme() {
+        if super::is_greige_theme() {
+            super::rgb(0x80, 0x6A, 0x50)
+        } else if super::is_solar_theme() {
             super::rgb(179, 107, 0)
         } else {
             c(WARN)
@@ -210,6 +242,7 @@ pub mod palette {
 const CUSTOM: &str = "ow";
 const VIM_DEFAULT_LIGHT: &str = "vim-default-light";
 const SOLAR: &str = "solar";
+const GREIGE: &str = "greige";
 
 fn is_custom() -> bool {
     active_theme_name() == CUSTOM
@@ -223,8 +256,14 @@ pub fn is_solar_theme() -> bool {
     active_theme_name() == SOLAR
 }
 
+pub fn is_greige_theme() -> bool {
+    active_theme_name() == GREIGE
+}
+
 pub fn terminal_theme_style() -> Option<Style> {
-    if is_solar_theme() {
+    if is_greige_theme() {
+        Some(Style::default().fg(rgb(0x1A, 0x1B, 0x18)).bg(rgb(0xBF, 0xB7, 0xB1)))
+    } else if is_solar_theme() {
         Some(Style::default().fg(Color::Black).bg(rgb(240, 226, 179)))
     } else if is_vim_default_light() {
         Some(Style::default().fg(Color::White).bg(Color::Black))
@@ -406,6 +445,57 @@ fn solar_theme() -> Theme {
     }
 }
 
+fn greige_theme() -> Theme {
+    use syntect::highlighting::{Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings};
+    let col = |r, g, b| C { r, g, b, a: 255 };
+    let mut scopes = Vec::new();
+    let mut add = |selectors: &str, foreground, font_style| {
+        if let Ok(scope) = selectors.parse::<ScopeSelectors>() {
+            scopes.push(ThemeItem {
+                scope,
+                style: StyleModifier { foreground: Some(foreground), background: None, font_style },
+            });
+        }
+    };
+    let charcoal = col(0x1A, 0x1B, 0x18);
+    add("comment, punctuation.definition.comment", col(0x6B, 0x3B, 0xDB), None);
+    add("string, punctuation.definition.string", col(0x14, 0x29, 0x00), None);
+    add("keyword, storage", col(0xAF, 0x27, 0x81), Some(FontStyle::BOLD));
+    add("entity.name.function, support.function", col(0x00, 0x80, 0x00), Some(FontStyle::BOLD));
+    add(
+        "entity.name.type, support.type, entity.name.class, storage.type",
+        col(0x3C, 0x3B, 0x37),
+        Some(FontStyle::BOLD),
+    );
+    add("constant.numeric", col(0xFF, 0x00, 0x00), Some(FontStyle::BOLD));
+    add("constant.character, constant.language", col(0x00, 0xD3, 0xD0), Some(FontStyle::BOLD));
+    add("variable, variable.parameter", charcoal, None);
+    add("keyword.operator, punctuation, meta.brace", charcoal, Some(FontStyle::BOLD));
+    add("entity.name.tag, entity.other.attribute-name", col(0x3C, 0x3B, 0x37), None);
+    add("markup.heading, entity.name.section", col(0x52, 0x7D, 0xBA), Some(FontStyle::BOLD));
+    add("markup.inserted", col(0x00, 0x80, 0x00), None);
+    add("markup.deleted, invalid, invalid.illegal", col(0x3C, 0x3B, 0x37), None);
+    add("markup.changed", col(0x3C, 0x3B, 0x37), None);
+    add(
+        "markup.underline.link, string.other.link",
+        col(0x52, 0x7D, 0xBA),
+        Some(FontStyle::UNDERLINE),
+    );
+    add("markup.raw, markup.inline.raw", col(0x14, 0x29, 0x00), None);
+    Theme {
+        name: Some(GREIGE.to_string()),
+        author: Some("ow".to_string()),
+        settings: ThemeSettings {
+            foreground: Some(charcoal),
+            background: Some(col(0xBF, 0xB7, 0xB1)),
+            selection: Some(col(0xE2, 0xD3, 0xBC)),
+            line_highlight: Some(col(0xC3, 0xBC, 0xB6)),
+            ..Default::default()
+        },
+        scopes,
+    }
+}
+
 // ---------------------------------------------------------------- palette
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tok {
@@ -415,6 +505,7 @@ pub enum Tok {
     Str,
     Comment,
     Number,
+    Literal,
     Func,
     Attr,
     Section,
@@ -432,6 +523,7 @@ fn tok_style(t: Tok) -> Style {
             Tok::Str => f(STRING),
             Tok::Comment => f(COMMENT),
             Tok::Number => f(CONST),
+            Tok::Literal => f(CONST),
             Tok::Func => f(FUNC),
             Tok::Attr => f(SPECIAL),
             Tok::Section => f(SPECIAL).add_modifier(Modifier::BOLD),
@@ -446,6 +538,7 @@ fn tok_style(t: Tok) -> Style {
             Tok::Str => Style::default().fg(rgb(120, 225, 145)),
             Tok::Comment => Style::default().fg(Color::Indexed(99)),
             Tok::Number => Style::default().fg(rgb(255, 185, 90)),
+            Tok::Literal => Style::default().fg(rgb(255, 185, 90)),
             Tok::Func => Style::default().fg(rgb(135, 180, 255)),
             Tok::Attr => Style::default().fg(rgb(255, 150, 220)),
             Tok::Section => Style::default().fg(rgb(255, 150, 220)).add_modifier(Modifier::BOLD),
@@ -455,12 +548,30 @@ fn tok_style(t: Tok) -> Style {
     if is_solar_theme() {
         return match t {
             Tok::Normal => Style::default().fg(Color::Black),
-            Tok::Keyword | Tok::Type | Tok::Number | Tok::Attr | Tok::Section | Tok::Key => {
+            Tok::Keyword | Tok::Type | Tok::Number | Tok::Literal | Tok::Attr | Tok::Section | Tok::Key => {
                 Style::default().fg(Color::Black).add_modifier(Modifier::BOLD)
             }
             Tok::Str => Style::default().fg(rgb(255, 69, 0)),
             Tok::Comment => Style::default().fg(rgb(96, 96, 96)),
             Tok::Func => Style::default().fg(rgb(0, 0, 255)).add_modifier(Modifier::BOLD),
+        };
+    }
+    if is_greige_theme() {
+        use palette::*;
+        let f = |p: Rgb| Style::default().fg(c(p));
+        return match t {
+            Tok::Normal => f(FG),
+            Tok::Keyword => f(KEYWORD).add_modifier(Modifier::BOLD),
+            Tok::Type => f(TYPE).add_modifier(Modifier::BOLD),
+            Tok::Str => f(STRING),
+            Tok::Comment => Style::default().fg(rgb(0x6B, 0x3B, 0xDB)),
+            Tok::Number => f(CONST).add_modifier(Modifier::BOLD),
+            Tok::Literal => Style::default()
+                .fg(rgb(0x00, 0xD3, 0xD0))
+                .add_modifier(Modifier::BOLD),
+            Tok::Func => f(FUNC).add_modifier(Modifier::BOLD),
+            Tok::Attr | Tok::Section => f(SPECIAL).add_modifier(Modifier::BOLD),
+            Tok::Key => f(INFO),
         };
     }
     let light = is_light();
@@ -474,7 +585,7 @@ fn tok_style(t: Tok) -> Style {
         Tok::Type => c((235, 203, 139), (150, 100, 0)),
         Tok::Str => c((163, 190, 140), (40, 120, 40)),
         Tok::Comment => c((101, 115, 126), (110, 120, 130)),
-        Tok::Number => c((208, 135, 112), (190, 70, 30)),
+        Tok::Number | Tok::Literal => c((208, 135, 112), (190, 70, 30)),
         Tok::Func => c((143, 161, 179), (30, 80, 170)),
         Tok::Attr => c((150, 181, 180), (0, 120, 130)),
         Tok::Section => c((235, 203, 139), (150, 100, 0)).add_modifier(Modifier::BOLD),
@@ -637,8 +748,14 @@ pub fn tokenize(lang: &Lang, line: &str, mut st: St) -> (Vec<Tok>, St) {
                         j += 1;
                     }
                     let word: String = ch[i..j].iter().collect();
+                    let literal = matches!(
+                        word.as_str(),
+                        "true" | "false" | "True" | "False" | "null" | "nil" | "None" | "undefined" | "nullptr"
+                    );
                     let w = if lang.ci { word.to_lowercase() } else { word };
-                    let tok = if lang.keywords.contains(&w.as_str()) {
+                    let tok = if literal {
+                        Tok::Literal
+                    } else if lang.keywords.contains(&w.as_str()) {
                         Tok::Keyword
                     } else if lang.types.contains(&w.as_str()) {
                         Tok::Type
@@ -953,6 +1070,52 @@ mod tests {
     }
 
     #[test]
+    fn greige_theme_uses_requested_background_and_registers_alias() {
+        let theme = &themes().themes[GREIGE];
+        assert_eq!(
+            theme.settings.background,
+            Some(syntect::highlighting::Color { r: 0xBF, g: 0xB7, b: 0xB1, a: 255 })
+        );
+        assert_eq!(
+            theme.settings.foreground,
+            Some(syntect::highlighting::Color { r: 0x1A, g: 0x1B, b: 0x18, a: 255 })
+        );
+        assert_eq!(resolve_theme_name("Greige", themes()).as_deref(), Some(GREIGE));
+        assert!(theme.scopes.iter().any(|item| {
+            item.style.foreground
+                == Some(syntect::highlighting::Color { r: 0xAF, g: 0x27, b: 0x81, a: 255 })
+        }));
+        for color in [
+            (0x52, 0x7D, 0xBA),
+            (0x14, 0x29, 0x00),
+            (0xFF, 0x00, 0x00),
+            (0x00, 0xD3, 0xD0),
+            (0x6B, 0x3B, 0xDB),
+            (0x00, 0x80, 0x00),
+            (0x3C, 0x3B, 0x37),
+        ] {
+            assert!(theme.scopes.iter().any(|item| {
+                item.style.foreground
+                    == Some(syntect::highlighting::Color {
+                        r: color.0,
+                        g: color.1,
+                        b: color.2,
+                        a: 255,
+                    })
+            }));
+        }
+        let legacy_olive = syntect::highlighting::Color { r: 0x51, g: 0x53, b: 0x44, a: 255 };
+        assert_eq!(
+            theme
+                .scopes
+                .iter()
+                .filter(|item| item.style.foreground == Some(legacy_olive))
+                .count(),
+            0
+        );
+    }
+
+    #[test]
     fn solar_theme_registers_palette_and_bold_functions() {
         let theme = &themes().themes[SOLAR];
         assert_eq!(theme.settings.foreground, Some(syntect::highlighting::Color { r: 0, g: 0, b: 0, a: 255 }));
@@ -1018,6 +1181,19 @@ mod tests {
         assert_eq!(t[9], Tok::Type);
         assert_eq!(t[18], Tok::Number);
         assert_eq!(*t.last().unwrap(), Tok::Comment);
+    }
+
+    #[test]
+    fn built_in_tokenizer_marks_boolean_and_null_literals() {
+        let l = langs::by_name("TypeScript").unwrap();
+        let line = "const enabled = true; const disabled = false; let absent = null;";
+        let (tokens, _) = tokenize(l, line, St::Normal);
+        let literals: String = line
+            .chars()
+            .zip(tokens)
+            .filter_map(|(character, token)| (token == Tok::Literal).then_some(character))
+            .collect();
+        assert_eq!(literals, "truefalsenull");
     }
 
     #[test]

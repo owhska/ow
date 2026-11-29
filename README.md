@@ -301,6 +301,7 @@ Highlighting is incremental and restarts near the viewport in huge files.
 - Default colors come from the custom palette in `syntax::palette`.
 - `M-x set-theme` selects a theme and saves it in `~/.config/ow/theme`. The `vim-default-light` theme uses the Vim default light palette on a black background, comments in `#875fff`, and a LightYellow search background.
 - The `solar` theme uses a pale yellow background, black text, reddish-orange strings, blue bold functions, and a light-green cursor/status bar. Select it with `M-x set-theme`, and the choice is saved.
+- The `greige` theme uses `#BFB7B1` as its background with a coordinated greige, brown, charcoal, pink, and blue palette. Select it with `M-x set-theme` and choose `greige`, or set `OW_THEME=greige`.
 - `OW_THEME=dark|light|<syntect theme name>` overrides the saved theme.
 - Add language support through `src/langs.rs`.
 
