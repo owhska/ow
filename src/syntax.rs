@@ -25,7 +25,7 @@ fn themes() -> &'static ThemeSet {
         ts.themes.insert(CUSTOM.to_string(), custom_theme());
         ts.themes.insert(VIM_DEFAULT_LIGHT.to_string(), vim_default_light_theme());
         ts.themes.insert(SOLAR.to_string(), solar_theme());
-        ts.themes.insert(GREIGE.to_string(), greige_theme());
+        ts.themes.insert(BASIC.to_string(), basic_theme());
         ts
     })
 }
@@ -38,7 +38,7 @@ fn resolve_theme_name(name: &str, themes: &ThemeSet) -> Option<String> {
         "light" => "InspiredGitHub",
         "vim-light" | "vim default light" => VIM_DEFAULT_LIGHT,
         "solar" => SOLAR,
-        "greige" => GREIGE,
+        "basic" => BASIC,
         _ => name,
     };
     themes.themes.contains_key(resolved).then(|| resolved.to_string())
@@ -122,23 +122,21 @@ pub mod palette {
 
     /// Palette entry -> terminal colour (truecolor or nearest of 256).
     pub fn c(rgb: Rgb) -> Color {
-        let rgb = if super::is_greige_theme() {
-            match rgb {
-                FG => (0x1A, 0x1B, 0x18),
-                DIM => (0x3C, 0x3B, 0x37),
-                KEYWORD => (0xAF, 0x27, 0x81),
-                FUNC => (0x00, 0x80, 0x00),
-                STRING => (0x14, 0x29, 0x00),
-                TYPE => (0x3C, 0x3B, 0x37),
-                CONST => (0xFF, 0x00, 0x00),
-                SPECIAL => (0x3C, 0x3B, 0x37),
-                ERROR => (0x3C, 0x3B, 0x37),
-                INFO => (0x00, 0x80, 0x00),
-                SEL => (0xD6, 0xC5, 0xA9),
-                LINE => (0xBF, 0xB7, 0xB1),
-                _ => rgb,
-            }
-        } else if super::is_solar_theme() {
+        if super::is_basic_theme() {
+            return match rgb {
+                FG => Color::Black,
+                DIM => Color::DarkGray,
+                KEYWORD => Color::Red,
+                FUNC | TYPE | CONST | SPECIAL => Color::Black,
+                STRING => Color::Black,
+                INFO => Color::DarkGray,
+                ERROR => Color::Red,
+                SEL => super::rgb(0xD6, 0xC5, 0xA9),
+                LINE => super::rgb(0xBF, 0xB7, 0xB1),
+                _ => super::rgb(rgb.0, rgb.1, rgb.2),
+            };
+        }
+        let rgb = if super::is_solar_theme() {
             match rgb {
                 FG => (0, 0, 0),
                 DIM => (64, 64, 64),
@@ -177,7 +175,7 @@ pub mod palette {
     }
 
     pub fn status_line_style(active: bool) -> Style {
-        if super::is_greige_theme() {
+        if super::is_basic_theme() {
             if active {
                 Style::default().fg(super::rgb(0x1A, 0x1B, 0x18)).bg(super::rgb(0xA7, 0x9F, 0x97))
             } else {
@@ -197,7 +195,7 @@ pub mod palette {
     }
 
     pub fn menu_selected_style() -> Style {
-        if super::is_greige_theme() {
+        if super::is_basic_theme() {
             Style::default().fg(super::rgb(0x1A, 0x1B, 0x18)).bg(super::rgb(0xD8, 0xC7, 0xAD))
         } else if super::is_solar_theme() {
             Style::default().fg(Color::Black).bg(super::rgb(128, 255, 160))
@@ -207,7 +205,7 @@ pub mod palette {
     }
 
     pub fn cursor_style() -> Style {
-        if super::is_greige_theme() {
+        if super::is_basic_theme() {
             Style::default().fg(super::rgb(0xBF, 0xB7, 0xB1)).bg(super::rgb(0x3C, 0x3B, 0x37))
         } else if super::is_solar_theme() {
             Style::default().fg(Color::Black).bg(super::rgb(128, 255, 160))
@@ -217,7 +215,7 @@ pub mod palette {
     }
 
     pub fn search_bg() -> Color {
-        if super::is_greige_theme() {
+        if super::is_basic_theme() {
             super::rgb(0xE5, 0xDA, 0xC8)
         } else if super::is_solar_theme() {
             super::rgb(128, 255, 160)
@@ -229,10 +227,66 @@ pub mod palette {
     }
 
     pub fn git_unstaged_color() -> Color {
-        if super::is_greige_theme() {
-            super::rgb(0x80, 0x6A, 0x50)
+        if super::is_basic_theme() {
+            Color::Red
         } else if super::is_solar_theme() {
             super::rgb(179, 107, 0)
+        } else {
+            c(WARN)
+        }
+    }
+
+    pub fn git_staged_color() -> Color {
+        if super::is_basic_theme() {
+            Color::Green
+        } else {
+            c(INFO)
+        }
+    }
+
+    pub fn git_untracked_color() -> Color {
+        if super::is_basic_theme() {
+            Color::Red
+        } else {
+            c(ERROR)
+        }
+    }
+
+    pub fn git_diff_added_color() -> Option<Color> {
+        if super::is_basic_theme() {
+            Some(Color::Green)
+        } else {
+            None
+        }
+    }
+
+    pub fn git_diff_removed_color() -> Option<Color> {
+        if super::is_basic_theme() {
+            Some(Color::Red)
+        } else {
+            None
+        }
+    }
+
+    pub fn git_diff_hunk_color() -> Option<Color> {
+        if super::is_basic_theme() {
+            Some(Color::DarkGray)
+        } else {
+            None
+        }
+    }
+
+    pub fn git_diff_meta_color() -> Option<Color> {
+        if super::is_basic_theme() {
+            Some(Color::DarkGray)
+        } else {
+            None
+        }
+    }
+
+    pub fn git_commit_id_color() -> Color {
+        if super::is_basic_theme() {
+            Color::Red
         } else {
             c(WARN)
         }
@@ -242,7 +296,7 @@ pub mod palette {
 const CUSTOM: &str = "ow";
 const VIM_DEFAULT_LIGHT: &str = "vim-default-light";
 const SOLAR: &str = "solar";
-const GREIGE: &str = "greige";
+const BASIC: &str = "basic";
 
 fn is_custom() -> bool {
     active_theme_name() == CUSTOM
@@ -256,12 +310,12 @@ pub fn is_solar_theme() -> bool {
     active_theme_name() == SOLAR
 }
 
-pub fn is_greige_theme() -> bool {
-    active_theme_name() == GREIGE
+pub fn is_basic_theme() -> bool {
+    active_theme_name() == BASIC
 }
 
 pub fn terminal_theme_style() -> Option<Style> {
-    if is_greige_theme() {
+    if is_basic_theme() {
         Some(Style::default().fg(rgb(0x1A, 0x1B, 0x18)).bg(rgb(0xBF, 0xB7, 0xB1)))
     } else if is_solar_theme() {
         Some(Style::default().fg(Color::Black).bg(rgb(240, 226, 179)))
@@ -445,7 +499,7 @@ fn solar_theme() -> Theme {
     }
 }
 
-fn greige_theme() -> Theme {
+fn basic_theme() -> Theme {
     use syntect::highlighting::{Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings};
     let col = |r, g, b| C { r, g, b, a: 255 };
     let mut scopes = Vec::new();
@@ -457,36 +511,32 @@ fn greige_theme() -> Theme {
             });
         }
     };
-    let charcoal = col(0x1A, 0x1B, 0x18);
+    let black = col(0, 0, 0);
+    let red = col(170, 0, 0);
+    let charcoal = col(0, 0, 0);
     add("comment, punctuation.definition.comment", col(0x6B, 0x3B, 0xDB), None);
-    add("string, punctuation.definition.string", col(0x14, 0x29, 0x00), None);
-    add("keyword, storage", col(0xAF, 0x27, 0x81), Some(FontStyle::BOLD));
-    add("entity.name.function, support.function", col(0x00, 0x80, 0x00), Some(FontStyle::BOLD));
+    add("string, punctuation.definition.string", charcoal, Some(FontStyle::BOLD));
+    add("keyword, storage", red, Some(FontStyle::BOLD));
     add(
-        "entity.name.type, support.type, entity.name.class, storage.type",
-        col(0x3C, 0x3B, 0x37),
+        "entity.name.function, support.function, variable.function, entity.name.type, support.type, entity.name.class, storage.type",
+        charcoal,
         Some(FontStyle::BOLD),
     );
-    add("constant.numeric", col(0xFF, 0x00, 0x00), Some(FontStyle::BOLD));
-    add("constant.character, constant.language", col(0x00, 0xD3, 0xD0), Some(FontStyle::BOLD));
     add("variable, variable.parameter", charcoal, None);
-    add("keyword.operator, punctuation, meta.brace", charcoal, Some(FontStyle::BOLD));
-    add("entity.name.tag, entity.other.attribute-name", col(0x3C, 0x3B, 0x37), None);
-    add("markup.heading, entity.name.section", col(0x52, 0x7D, 0xBA), Some(FontStyle::BOLD));
-    add("markup.inserted", col(0x00, 0x80, 0x00), None);
-    add("markup.deleted, invalid, invalid.illegal", col(0x3C, 0x3B, 0x37), None);
-    add("markup.changed", col(0x3C, 0x3B, 0x37), None);
     add(
-        "markup.underline.link, string.other.link",
-        col(0x52, 0x7D, 0xBA),
-        Some(FontStyle::UNDERLINE),
+        "constant.language, constant.character.escape, constant.other.placeholder, variable.other.dollar",
+        red,
+        Some(FontStyle::BOLD),
     );
-    add("markup.raw, markup.inline.raw", col(0x14, 0x29, 0x00), None);
+    add("markup.inserted, meta.diff.header.to-file", col(0, 128, 0), None);
+    add("markup.deleted, meta.diff.header.from-file", red, None);
+    add("meta.diff.header, meta.diff.index, meta.separator.diff", col(96, 96, 96), None);
+    add("meta.diff.range, punctuation.definition.range.diff", col(96, 96, 96), Some(FontStyle::BOLD));
     Theme {
-        name: Some(GREIGE.to_string()),
+        name: Some(BASIC.to_string()),
         author: Some("ow".to_string()),
         settings: ThemeSettings {
-            foreground: Some(charcoal),
+            foreground: Some(black),
             background: Some(col(0xBF, 0xB7, 0xB1)),
             selection: Some(col(0xE2, 0xD3, 0xBC)),
             line_highlight: Some(col(0xC3, 0xBC, 0xB6)),
@@ -500,9 +550,12 @@ fn greige_theme() -> Theme {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tok {
     Normal,
+    Bracket,
+    Variable,
     Keyword,
     Type,
     Str,
+    Escape,
     Comment,
     Number,
     Literal,
@@ -512,15 +565,33 @@ pub enum Tok {
     Key,
 }
 
+fn basic_tok_style(t: Tok) -> Style {
+    match t {
+        Tok::Bracket => Style::default().fg(Color::Black).add_modifier(Modifier::BOLD),
+        Tok::Normal | Tok::Variable | Tok::Key | Tok::Number | Tok::Attr => {
+            Style::default().fg(Color::Black)
+        }
+        Tok::Keyword | Tok::Literal | Tok::Escape => {
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+        }
+        Tok::Section | Tok::Type | Tok::Func | Tok::Str => {
+            Style::default().fg(Color::Black).add_modifier(Modifier::BOLD)
+        }
+        Tok::Comment => Style::default().fg(rgb(0x6B, 0x3B, 0xDB)),
+    }
+}
+
 fn tok_style(t: Tok) -> Style {
     if is_custom() {
         use palette::*;
         let f = |p: Rgb| Style::default().fg(c(p));
         return match t {
-            Tok::Normal => f(FG),
+            Tok::Normal | Tok::Bracket => f(FG),
+            Tok::Variable => f(VARIABLE),
             Tok::Keyword => f(KEYWORD),
             Tok::Type => f(TYPE),
             Tok::Str => f(STRING),
+            Tok::Escape => f(STRING),
             Tok::Comment => f(COMMENT),
             Tok::Number => f(CONST),
             Tok::Literal => f(CONST),
@@ -532,10 +603,12 @@ fn tok_style(t: Tok) -> Style {
     }
     if is_vim_default_light() {
         return match t {
-            Tok::Normal => Style::default().fg(Color::White),
+            Tok::Normal | Tok::Bracket => Style::default().fg(Color::White),
+            Tok::Variable => Style::default().fg(Color::White),
             Tok::Keyword => Style::default().fg(rgb(205, 170, 255)),
             Tok::Type => Style::default().fg(rgb(100, 220, 220)),
             Tok::Str => Style::default().fg(rgb(120, 225, 145)),
+            Tok::Escape => Style::default().fg(rgb(120, 225, 145)),
             Tok::Comment => Style::default().fg(Color::Indexed(99)),
             Tok::Number => Style::default().fg(rgb(255, 185, 90)),
             Tok::Literal => Style::default().fg(rgb(255, 185, 90)),
@@ -547,32 +620,19 @@ fn tok_style(t: Tok) -> Style {
     }
     if is_solar_theme() {
         return match t {
-            Tok::Normal => Style::default().fg(Color::Black),
+            Tok::Normal | Tok::Bracket => Style::default().fg(Color::Black),
+            Tok::Variable => Style::default().fg(Color::Black),
             Tok::Keyword | Tok::Type | Tok::Number | Tok::Literal | Tok::Attr | Tok::Section | Tok::Key => {
                 Style::default().fg(Color::Black).add_modifier(Modifier::BOLD)
             }
             Tok::Str => Style::default().fg(rgb(255, 69, 0)),
+            Tok::Escape => Style::default().fg(rgb(255, 69, 0)),
             Tok::Comment => Style::default().fg(rgb(96, 96, 96)),
             Tok::Func => Style::default().fg(rgb(0, 0, 255)).add_modifier(Modifier::BOLD),
         };
     }
-    if is_greige_theme() {
-        use palette::*;
-        let f = |p: Rgb| Style::default().fg(c(p));
-        return match t {
-            Tok::Normal => f(FG),
-            Tok::Keyword => f(KEYWORD).add_modifier(Modifier::BOLD),
-            Tok::Type => f(TYPE).add_modifier(Modifier::BOLD),
-            Tok::Str => f(STRING),
-            Tok::Comment => Style::default().fg(rgb(0x6B, 0x3B, 0xDB)),
-            Tok::Number => f(CONST).add_modifier(Modifier::BOLD),
-            Tok::Literal => Style::default()
-                .fg(rgb(0x00, 0xD3, 0xD0))
-                .add_modifier(Modifier::BOLD),
-            Tok::Func => f(FUNC).add_modifier(Modifier::BOLD),
-            Tok::Attr | Tok::Section => f(SPECIAL).add_modifier(Modifier::BOLD),
-            Tok::Key => f(INFO),
-        };
+    if is_basic_theme() {
+        return basic_tok_style(t);
     }
     let light = is_light();
     let c = |d: (u8, u8, u8), l: (u8, u8, u8)| {
@@ -580,10 +640,10 @@ fn tok_style(t: Tok) -> Style {
         Style::default().fg(rgb(r, g, b))
     };
     match t {
-        Tok::Normal => Style::default(),
+        Tok::Normal | Tok::Bracket | Tok::Variable => Style::default(),
         Tok::Keyword => c((180, 142, 173), (136, 57, 150)),
         Tok::Type => c((235, 203, 139), (150, 100, 0)),
-        Tok::Str => c((163, 190, 140), (40, 120, 40)),
+        Tok::Str | Tok::Escape => c((163, 190, 140), (40, 120, 40)),
         Tok::Comment => c((101, 115, 126), (110, 120, 130)),
         Tok::Number | Tok::Literal => c((208, 135, 112), (190, 70, 30)),
         Tok::Func => c((143, 161, 179), (30, 80, 170)),
@@ -624,6 +684,26 @@ fn is_ident_start(c: char) -> bool {
 }
 fn is_ident(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
+}
+
+fn interpolation_end(chars: &[char], start: usize) -> Option<usize> {
+    if chars.get(start) != Some(&'$') {
+        return None;
+    }
+    if chars.get(start + 1) == Some(&'{') {
+        return chars[start + 2..]
+            .iter()
+            .position(|&c| c == '}')
+            .map(|offset| start + offset + 3);
+    }
+    if !chars.get(start + 1).is_some_and(|&c| is_ident_start(c)) {
+        return None;
+    }
+    let mut end = start + 2;
+    while end < chars.len() && is_ident(chars[end]) {
+        end += 1;
+    }
+    Some(end)
 }
 
 pub fn tokenize(lang: &Lang, line: &str, mut st: St) -> (Vec<Tok>, St) {
@@ -676,13 +756,16 @@ pub fn tokenize(lang: &Lang, line: &str, mut st: St) -> (Vec<Tok>, St) {
             }
             St::Multi(delim) => {
                 if ch[i] == '\\' && delim != "''" {
-                    fill(&mut out, i, i + 2, Tok::Str);
+                    fill(&mut out, i, i + 2, Tok::Escape);
                     i += 2;
                 } else if starts(&ch, i, delim) {
                     let l = delim.chars().count();
                     fill(&mut out, i, i + l, Tok::Str);
                     i += l;
                     st = St::Normal;
+                } else if let Some(end) = interpolation_end(&ch, i) {
+                    fill(&mut out, i, end, Tok::Escape);
+                    i = end;
                 } else {
                     out[i] = Tok::Str;
                     i += 1;
@@ -712,15 +795,34 @@ pub fn tokenize(lang: &Lang, line: &str, mut st: St) -> (Vec<Tok>, St) {
                 }
                 if lang.quotes.contains(c) {
                     let mut j = i + 1;
+                    let mut escapes = Vec::new();
                     while j < n && ch[j] != c {
                         if ch[j] == '\\' {
+                            let end = (j + 2).min(n);
+                            escapes.push((j, end));
+                            j = end;
+                        } else if c != '\'' {
+                            if let Some(end) = interpolation_end(&ch, j) {
+                                escapes.push((j, end));
+                                j = end;
+                            } else {
+                                j += 1;
+                            }
+                        } else {
                             j += 1;
                         }
-                        j += 1;
                     }
                     let end = (j + 1).min(n);
                     fill(&mut out, i, end, Tok::Str);
+                    for (escape_start, escape_end) in escapes {
+                        fill(&mut out, escape_start, escape_end, Tok::Escape);
+                    }
                     i = end;
+                    continue;
+                }
+                if matches!(c, '(' | ')' | '{' | '}' | '[' | ']') {
+                    out[i] = Tok::Bracket;
+                    i += 1;
                     continue;
                 }
                 if lang.attrs && c == '@' && ch.get(i + 1).is_some_and(|&x| is_ident_start(x)) {
@@ -764,7 +866,7 @@ pub fn tokenize(lang: &Lang, line: &str, mut st: St) -> (Vec<Tok>, St) {
                     } else if lang.cap_types && ch[i].is_uppercase() && w.chars().any(|c| c.is_lowercase()) {
                         Tok::Type
                     } else {
-                        Tok::Normal
+                        Tok::Variable
                     };
                     fill(&mut out, i, j, tok);
                     i = j;
@@ -937,7 +1039,7 @@ impl Highlighter {
             return Some(Arc::clone(styles));
         }
 
-        let styles = match &mut self.engine {
+        let mut styles = match &mut self.engine {
             Engine::Plain => return None,
             Engine::Syntect { syntax, hl, states, base } => {
                 if states.is_empty() || idx < *base {
@@ -975,6 +1077,10 @@ impl Highlighter {
                 toks.into_iter().map(tok_style).collect()
             }
         };
+
+        if is_basic_theme() {
+            bold_basic_brackets(line, &mut styles);
+        }
 
         if styles.len() <= MAX_CACHED_STYLE_CHARS {
             while self.style_cache.len() >= MAX_CACHED_STYLE_LINES
@@ -1038,6 +1144,15 @@ fn run_syntect(st: &mut SyPair, hl: &SyHl<'static>, line: &str) -> Vec<Style> {
     out
 }
 
+fn bold_basic_brackets(line: &str, styles: &mut [Style]) {
+    let comment = Some(rgb(0x6B, 0x3B, 0xDB));
+    for (style, character) in styles.iter_mut().zip(line.chars()) {
+        if matches!(character, '(' | ')' | '{' | '}' | '[' | ']') && style.fg != comment {
+            *style = style.add_modifier(Modifier::BOLD);
+        }
+    }
+}
+
 fn syntect_comment(name: &str) -> Option<&'static str> {
     Some(match name {
         "Rust" | "C" | "C++" | "Go" | "Java" | "JavaScript" | "C#" | "Objective-C" | "Objective-C++" | "PHP"
@@ -1070,29 +1185,19 @@ mod tests {
     }
 
     #[test]
-    fn greige_theme_uses_requested_background_and_registers_alias() {
-        let theme = &themes().themes[GREIGE];
+    fn basic_theme_uses_palette_background_and_restrained_colors() {
+        let theme = &themes().themes[BASIC];
         assert_eq!(
             theme.settings.background,
             Some(syntect::highlighting::Color { r: 0xBF, g: 0xB7, b: 0xB1, a: 255 })
         );
-        assert_eq!(
-            theme.settings.foreground,
-            Some(syntect::highlighting::Color { r: 0x1A, g: 0x1B, b: 0x18, a: 255 })
-        );
-        assert_eq!(resolve_theme_name("Greige", themes()).as_deref(), Some(GREIGE));
-        assert!(theme.scopes.iter().any(|item| {
-            item.style.foreground
-                == Some(syntect::highlighting::Color { r: 0xAF, g: 0x27, b: 0x81, a: 255 })
-        }));
+        assert_eq!(resolve_theme_name("Basic", themes()).as_deref(), Some(BASIC));
+        assert_eq!(resolve_theme_name("greige", themes()), None);
         for color in [
-            (0x52, 0x7D, 0xBA),
-            (0x14, 0x29, 0x00),
-            (0xFF, 0x00, 0x00),
-            (0x00, 0xD3, 0xD0),
+            (0x00, 0x00, 0x00),
+            (0xAA, 0x00, 0x00),
             (0x6B, 0x3B, 0xDB),
             (0x00, 0x80, 0x00),
-            (0x3C, 0x3B, 0x37),
         ] {
             assert!(theme.scopes.iter().any(|item| {
                 item.style.foreground
@@ -1104,14 +1209,70 @@ mod tests {
                     })
             }));
         }
-        let legacy_olive = syntect::highlighting::Color { r: 0x51, g: 0x53, b: 0x44, a: 255 };
+        for color in [(0x00, 0xAA, 0xAA), (0xAA, 0x00, 0xAA)] {
+            assert!(!theme.scopes.iter().any(|item| {
+                    item.style.foreground
+                        == Some(syntect::highlighting::Color {
+                            r: color.0,
+                            g: color.1,
+                            b: color.2,
+                            a: 255,
+                        })
+            }));
+        }
+        assert!(theme.scopes.iter().any(|item| {
+            item.style.foreground
+                    == Some(syntect::highlighting::Color { r: 170, g: 0, b: 0, a: 255 })
+                    && item.style.font_style == Some(FontStyle::BOLD)
+        }));
+    }
+
+    #[test]
+    fn basic_syntect_highlighting_bolds_only_code_brackets() {
+        let syntax = ss().find_syntax_by_extension("rs").unwrap();
+        let highlighter = SyHl::new(&themes().themes[BASIC]);
+        let mut state = init_state(syntax, &highlighter);
+        let line = r#"fn f() { let values = [1]; } let text = "[]"; // () {}"#;
+        let mut styles = run_syntect(&mut state, &highlighter, line);
+        bold_basic_brackets(line, &mut styles);
+
+        for (index, character) in line.chars().enumerate() {
+            if matches!(character, '(' | ')' | '{' | '}' | '[' | ']') {
+                let should_be_bold = index < line.find("//").unwrap();
+                assert_eq!(
+                    styles[index].add_modifier.contains(Modifier::BOLD),
+                    should_be_bold,
+                    "unexpected bracket style at {index}: {character}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn basic_builtin_highlighting_uses_red_and_selective_bold() {
+        let keyword = basic_tok_style(Tok::Keyword);
+        assert_eq!(keyword.fg, Some(Color::Red));
+        assert!(keyword.add_modifier.contains(Modifier::BOLD));
+
+        let literal = basic_tok_style(Tok::Literal);
+        assert_eq!(literal.fg, Some(Color::Red));
+        assert!(literal.add_modifier.contains(Modifier::BOLD));
+
+        let function = basic_tok_style(Tok::Func);
+        assert_eq!(function.fg, Some(Color::Black));
+        assert!(function.add_modifier.contains(Modifier::BOLD));
+
+        let bracket = basic_tok_style(Tok::Bracket);
+        assert_eq!(bracket.fg, Some(Color::Black));
+        assert!(bracket.add_modifier.contains(Modifier::BOLD));
+
+        let variable = basic_tok_style(Tok::Variable);
+        assert_eq!(variable.fg, Some(Color::Black));
+        assert!(!variable.add_modifier.contains(Modifier::BOLD));
+
         assert_eq!(
-            theme
-                .scopes
-                .iter()
-                .filter(|item| item.style.foreground == Some(legacy_olive))
-                .count(),
-            0
+            basic_tok_style(Tok::Comment).fg,
+            Some(rgb(0x6B, 0x3B, 0xDB))
         );
     }
 
@@ -1178,6 +1339,7 @@ mod tests {
         let l = langs::by_name("TypeScript").unwrap();
         let (t, _) = tokenize(l, "const x: number = 42; // hi", St::Normal);
         assert_eq!(t[0], Tok::Keyword);
+        assert_eq!(t[6], Tok::Variable);
         assert_eq!(t[9], Tok::Type);
         assert_eq!(t[18], Tok::Number);
         assert_eq!(*t.last().unwrap(), Tok::Comment);
@@ -1194,6 +1356,38 @@ mod tests {
             .filter_map(|(character, token)| (token == Tok::Literal).then_some(character))
             .collect();
         assert_eq!(literals, "truefalsenull");
+    }
+
+    #[test]
+    fn built_in_tokenizer_separates_string_escapes_and_interpolations() {
+        let l = langs::by_name("TypeScript").unwrap();
+        let line = r#"const message = "ok\n $a ${foo}";"#;
+        let (tokens, _) = tokenize(l, line, St::Normal);
+        let highlighted: String = line
+            .chars()
+            .zip(tokens)
+            .filter_map(|(character, token)| (token == Tok::Escape).then_some(character))
+            .collect();
+        assert_eq!(highlighted, r"\n$a${foo}");
+    }
+
+    #[test]
+    fn built_in_tokenizer_marks_brackets_only_in_code() {
+        let l = langs::by_name("TypeScript").unwrap();
+        let line = r#"function f() { const values = [1]; } const text = "[]"; // () {}"#;
+        let (tokens, _) = tokenize(l, line, St::Normal);
+        let collect = |token| {
+            line.chars()
+                .zip(&tokens)
+                .filter_map(|(character, found)| {
+                    (matches!(character, '(' | ')' | '{' | '}' | '[' | ']') && *found == token)
+                        .then_some(character)
+                })
+                .collect::<String>()
+        };
+        assert_eq!(collect(Tok::Bracket), "(){[]}");
+        assert_eq!(collect(Tok::Str), "[]");
+        assert_eq!(collect(Tok::Comment), "(){}");
     }
 
     #[test]

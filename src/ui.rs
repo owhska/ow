@@ -1,7 +1,7 @@
 //! Rendering with ratatui: text area, git gutter, mode line, echo area.
 use crate::buffer::*;
 use crate::editor::*;
-use crate::syntax::{is_greige_theme, is_solar_theme, terminal_theme_style};
+use crate::syntax::{is_basic_theme, is_solar_theme, terminal_theme_style};
 use crate::syntax::palette::*;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -39,30 +39,50 @@ fn special_styles(
         BufKind::GitStatus => {
             if line.starts_with("Repository:") || line.starts_with("Branch:") {
                 paint(0, 11, fg(c(TYPE)).add_modifier(Modifier::BOLD));
-            } else if line.starts_with("Staged")
-                || line.starts_with("Unstaged")
-                || line.starts_with("Untracked")
-            {
-                paint(0, length, bold());
+            } else if line == "Nothing to commit, working tree clean" {
+                paint(0, length, fg(git_staged_color()).add_modifier(Modifier::BOLD));
+            } else if line.starts_with("Staged") {
+                paint(0, length, fg(git_staged_color()).add_modifier(Modifier::BOLD));
+            } else if line.starts_with("Unstaged") {
+                paint(0, length, fg(git_unstaged_color()).add_modifier(Modifier::BOLD));
+            } else if line.starts_with("Untracked") {
+                paint(0, length, fg(git_untracked_color()).add_modifier(Modifier::BOLD));
             } else if line.starts_with(" s stage") {
                 paint(0, length, fg(c(DIM)));
             } else if let Some(LineMeta::File { staged, .. }) = meta {
                 let color = if *staged {
-                    c(INFO)
+                    git_staged_color()
                 } else if line.trim_start().starts_with('?') {
-                    c(ERROR)
+                    git_untracked_color()
                 } else {
                     git_unstaged_color()
                 };
 
-                paint(0, length, fg(color));
+                if is_basic_theme() {
+                    paint(0, length, fg(c(FG)));
+                    paint(2, 3, fg(color).add_modifier(Modifier::BOLD));
+                } else {
+                    paint(0, length, fg(color));
+                }
             }
         }
         BufKind::GitLog => {
-            paint(0, 7, fg(c(WARN)));
-            paint(9, 19, fg(c(TYPE)));
-            paint(21, 30, fg(c(DIM)));
-            paint(32, 46, fg(c(INFO)));
+            if matches!(meta, Some(LineMeta::Commit(_))) {
+                paint(0, 7, fg(git_commit_id_color()).add_modifier(Modifier::BOLD));
+                paint(9, 19, fg(c(DIM)));
+                paint(21, 30, fg(c(DIM)));
+                paint(32, 46, fg(c(INFO)));
+                if is_basic_theme() {
+                    paint(48, length, fg(c(FG)).add_modifier(Modifier::BOLD));
+                }
+            } else if line == "Git stashes" {
+                paint(0, length, fg(c(TYPE)).add_modifier(Modifier::BOLD));
+            } else if line.starts_with("stash@{") {
+                if let Some(end) = line.find('}') {
+                    paint(0, end + 1, fg(git_commit_id_color()).add_modifier(Modifier::BOLD));
+                    paint(end + 3, end + 43, fg(c(DIM)));
+                }
+            }
         }
         BufKind::Grep => match meta {
             Some(LineMeta::Grep { path, line: line_number, match_start, match_end }) => {
@@ -130,7 +150,7 @@ fn special_styles(
             }
         },
         BufKind::GitBlame => {
-            paint(0, 7, fg(c(WARN)));
+            paint(0, 7, fg(git_commit_id_color()));
             paint(8, 22, fg(c(INFO)));
             paint(23, 36, fg(c(DIM)));
         }
@@ -380,17 +400,46 @@ fn render_window(
         if kind == BufKind::GitDiff {
             if let Some(paths) = line.strip_prefix("diff --git ") {
                 let path_start = line_length - paths.chars().count();
+                if let Some(color) = git_diff_meta_color() {
+                    overlays.push((0, path_start, fg(color)));
+                }
                 overlays.push((
                     path_start,
                     line_length,
-                    fg(c(TYPE)).add_modifier(Modifier::BOLD),
+                    fg(git_diff_hunk_color().unwrap_or(c(TYPE))).add_modifier(Modifier::BOLD),
                 ));
             } else if line.starts_with("@@") {
-                overlays.push((0, line_length, bold()));
+                overlays.push((
+                    0,
+                    line_length,
+                    git_diff_hunk_color().map(fg).unwrap_or_default().add_modifier(Modifier::BOLD),
+                ));
             } else if (line.starts_with('+') && !line.starts_with("+++"))
                 || (line.starts_with('-') && !line.starts_with("---"))
             {
+                let color = if line.starts_with('+') {
+                    git_diff_added_color()
+                } else {
+                    git_diff_removed_color()
+                };
+                if let Some(color) = color {
+                    overlays.push((0, line_length, fg(color)));
+                }
                 overlays.push((0, 1, bold()));
+            } else if line.starts_with("+++ ")
+                || line.starts_with("--- ")
+                || line.starts_with("index ")
+                || line.starts_with("new file mode ")
+                || line.starts_with("deleted file mode ")
+                || line.starts_with("similarity index ")
+                || line.starts_with("rename from ")
+                || line.starts_with("rename to ")
+                || line.starts_with("old mode ")
+                || line.starts_with("new mode ")
+            {
+                if let Some(color) = git_diff_meta_color() {
+                    overlays.push((0, line_length, fg(color).add_modifier(Modifier::BOLD)));
+                }
             }
         }
 
@@ -506,7 +555,7 @@ fn render_window(
                     let mark = buffer.git_marks.get(line_index).copied().unwrap_or(0);
 
                     let (character, style) = match mark {
-                        MARK_ADDED => ("▎", fg(c(INFO))),
+                        MARK_ADDED => ("▎", fg(git_staged_color())),
                         MARK_MODIFIED => ("▎", fg(git_unstaged_color())),
                         MARK_DELETED => ("▁", fg(c(ERROR))),
                         _ => (" ", Style::default()),
@@ -520,7 +569,7 @@ fn render_window(
                         line_index + 1,
                         width = line_number_width - 1
                     );
-                    let number_style = if (is_solar_theme() || is_greige_theme())
+                    let number_style = if (is_solar_theme() || is_basic_theme())
                         && is_active
                         && line_index == cursor.line
                     {
@@ -545,7 +594,7 @@ fn render_window(
             );
 
             if is_active
-                && (is_solar_theme() || is_greige_theme())
+                && (is_solar_theme() || is_basic_theme())
                 && cursor.line == line_index
                 && cursor.col == line_length
             {
@@ -1417,6 +1466,50 @@ mod tests {
         assert!(frame[(0, 2)].style().add_modifier.contains(Modifier::BOLD));
         assert!(!frame[(1, 2)].style().add_modifier.contains(Modifier::BOLD));
         assert!(frame[(0, 3)].style().add_modifier.contains(Modifier::BOLD));
+        if let Some(color) = git_diff_hunk_color() {
+            assert_eq!(frame[(0, 1)].style().fg, Some(color));
+        }
+        if let Some(color) = git_diff_added_color() {
+            assert_eq!(frame[(1, 2)].style().fg, Some(color));
+        }
+        if let Some(color) = git_diff_removed_color() {
+            assert_eq!(frame[(1, 3)].style().fg, Some(color));
+        }
+        if is_basic_theme() {
+            assert_eq!(git_diff_added_color(), Some(Color::Green));
+            assert_eq!(git_diff_removed_color(), Some(Color::Red));
+            assert_eq!(git_diff_hunk_color(), Some(Color::DarkGray));
+        }
+    }
+
+    #[test]
+    fn git_status_emphasizes_staged_and_worktree_states() {
+        let staged_meta = LineMeta::File { path: "src/main.rs".into(), staged: true };
+        let staged = special_styles(BufKind::GitStatus, "  A  src/main.rs", Some(&staged_meta)).unwrap();
+        assert_eq!(staged[2].fg, Some(git_staged_color()));
+        assert!(staged[2].add_modifier.contains(Modifier::BOLD));
+
+        let unstaged_meta = LineMeta::File { path: "src/main.rs".into(), staged: false };
+        let unstaged = special_styles(BufKind::GitStatus, "  M  src/main.rs", Some(&unstaged_meta)).unwrap();
+        assert_eq!(unstaged[2].fg, Some(git_unstaged_color()));
+        assert!(unstaged[2].add_modifier.contains(Modifier::BOLD));
+
+        let untracked = special_styles(
+            BufKind::GitStatus,
+            "  ?  new-file.rs",
+            Some(&unstaged_meta),
+        )
+        .unwrap();
+        assert_eq!(untracked[2].fg, Some(git_untracked_color()));
+        assert!(untracked[2].add_modifier.contains(Modifier::BOLD));
+
+        if is_basic_theme() {
+            assert_eq!(staged[5].fg, Some(Color::Black));
+            assert_eq!(unstaged[5].fg, Some(Color::Black));
+            assert_eq!(git_staged_color(), Color::Green);
+            assert_eq!(git_unstaged_color(), Color::Red);
+            assert_eq!(git_untracked_color(), Color::Red);
+        }
     }
 
     #[test]
@@ -1442,8 +1535,34 @@ mod tests {
 
         for column in [11, 25] {
             let style = frame[(column, 0)].style();
-            assert_eq!(style.fg, Some(c(TYPE)));
+            assert_eq!(style.fg, Some(git_diff_hunk_color().unwrap_or(c(TYPE))));
             assert!(style.add_modifier.contains(Modifier::BOLD));
+        }
+    }
+
+    #[test]
+    fn git_log_colors_commit_fields_and_stash_entries() {
+        let line = "1234567  2026-11-29  2 days     Author          Fix rendering";
+        let commit_styles = special_styles(
+            BufKind::GitLog,
+            line,
+            Some(&LineMeta::Commit("1234567890".into())),
+        )
+        .unwrap();
+        assert_eq!(commit_styles[0].fg, Some(git_commit_id_color()));
+        assert_eq!(commit_styles[9].fg, Some(c(DIM)));
+        assert_eq!(commit_styles[32].fg, Some(c(INFO)));
+
+        let stash = "stash@{0}  1234567890123456789012345678901234567890  WIP";
+        let stash_styles = special_styles(BufKind::GitLog, stash, None).unwrap();
+        assert_eq!(stash_styles[0].fg, Some(git_commit_id_color()));
+        assert_eq!(stash_styles[11].fg, Some(c(DIM)));
+        if is_basic_theme() {
+            assert_eq!(git_commit_id_color(), Color::Red);
+            assert_eq!(git_unstaged_color(), Color::Red);
+            assert_eq!(git_untracked_color(), Color::Red);
+            let summary_start = line.find("Fix rendering").unwrap();
+            assert!(commit_styles[summary_start].add_modifier.contains(Modifier::BOLD));
         }
     }
 
