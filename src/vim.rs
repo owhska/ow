@@ -448,6 +448,29 @@ impl Editor {
     fn handle_vim_visual(&mut self, key: Key) -> bool {
         let n = key.name.as_str();
 
+        if self.vim_pending == "SPC" || self.vim_pending == "SPC c" {
+            let chord = format!("{} {}", self.vim_pending, n);
+            match chord.as_str() {
+                "SPC c" => {
+                    self.vim_pending = chord;
+                    self.say("SPC c -");
+                    return true;
+                }
+                "SPC c m" => {
+                    self.vim_pending.clear();
+                    self.comment_dwim();
+                    self.vim_mode = VimMode::Normal;
+                    return true;
+                }
+                _ => self.vim_pending.clear(),
+            }
+        }
+        if n == "SPC" {
+            self.vim_pending = "SPC".to_string();
+            self.say("SPC -");
+            return true;
+        }
+
         match n {
             "v" if self.vim_mode == VimMode::VisualBlock => { self.vim_mode = VimMode::Visual; return true; }
             "V" if self.vim_mode == VimMode::VisualBlock => { self.vim_mode = VimMode::VisualLine; return true; }
@@ -543,7 +566,11 @@ impl Editor {
                 return true;
             }
             "b" => {
+                let cursor = self.buf().cursor;
                 self.bwd_word();
+                if self.buf().cursor == cursor {
+                    self.say("Beginning of buffer");
+                }
                 return true;
             }
             "e" => {
@@ -680,7 +707,8 @@ impl Editor {
                         let direction = if pending == "find-f" || pending == "find-t" { 1 } else { -1 };
                         let till = pending == "find-t" || pending == "find-T";
                         self.vim_last_find = Some((c, if direction > 0 { if till {'t'} else {'f'} } else if till {'T'} else {'F'}));
-                        self.vim_find_char(c, direction, till);
+                                let found = self.vim_find_char(c, direction, till);
+                                self.say(if found { "" } else { "Character not found on line" });
                     }
                     "register" => {
                         if c.is_ascii_alphanumeric() || matches!(c, '+' | '*') { self.vim_register = Some(c); }
@@ -715,10 +743,10 @@ impl Editor {
             "'" => { self.vim_pending = "mark-line".into(); return true; }
             "`" => { self.vim_pending = "mark-jump".into(); return true; }
             "\"" => { self.vim_pending = "register".into(); return true; }
-            "f" => { self.vim_pending = "find-f".into(); return true; }
-            "F" => { self.vim_pending = "find-F".into(); return true; }
-            "t" => { self.vim_pending = "find-t".into(); return true; }
-            "T" => { self.vim_pending = "find-T".into(); return true; }
+            "f" => { self.vim_pending = "find-f".into(); self.say("f: "); return true; }
+            "F" => { self.vim_pending = "find-F".into(); self.say("F: "); return true; }
+            "t" => { self.vim_pending = "find-t".into(); self.say("t: "); return true; }
+            "T" => { self.vim_pending = "find-T".into(); self.say("T: "); return true; }
             ";" => { if let Some((c, kind)) = self.vim_last_find { let dir = if kind == 'f' || kind == 't' {1} else {-1}; self.vim_find_char(c, dir, kind == 't' || kind == 'T'); } return true; }
             "," => { if let Some((c, kind)) = self.vim_last_find { let dir = if kind == 'f' || kind == 't' {-1} else {1}; self.vim_find_char(c, dir, kind == 't' || kind == 'T'); } return true; }
             "n" | "N" => {
@@ -910,6 +938,11 @@ impl Editor {
                 "SPC b m" => { self.vim_pending.clear(); self.bookmark_current_file(); return true; }
                 "SPC b b" => { self.vim_pending.clear(); self.bookmark_list(); return true; }
                 "SPC b d" => { self.vim_pending.clear(); self.remove_current_file_bookmark(); return true; }
+                "SPC c m" => {
+                    self.vim_pending.clear();
+                    self.comment_dwim();
+                    return true;
+                }
 
                 // Git namespace: <leader>g ...
                 "SPC g s" => {
@@ -1175,7 +1208,7 @@ impl Editor {
                 }
 
                 // Prefixes that wait for the next key.
-                "SPC w" | "SPC w c" | "SPC r" | "SPC g" | "SPC p" | "SPC b" | "SPC l" => {
+                "SPC w" | "SPC w c" | "SPC r" | "SPC g" | "SPC p" | "SPC b" | "SPC c" | "SPC l" => {
                     self.vim_pending = chord;
                     self.say(format!("{} -", self.vim_pending));
                     return true;
@@ -1340,6 +1373,9 @@ impl Editor {
             }
             "b" => {
                 let p=self.vim_word_backward_pos(self.buf().cursor,count);
+                if p == self.buf().cursor {
+                    self.say("Beginning of buffer");
+                }
                 self.buf_mut().cursor=p;
                 return true;
             }
@@ -1693,7 +1729,7 @@ impl Editor {
         } else { self.say("No more conflict markers"); }
     }
 
-    fn vim_find_char(&mut self, target: char, direction: i32, till: bool) {
+    fn vim_find_char(&mut self, target: char, direction: i32, till: bool) -> bool {
         let b = self.buf();
         let line: Vec<char> = b.lines.get(b.cursor.line).map(|s| s.chars().collect()).unwrap_or_default();
         let col = b.cursor.col.min(line.len());
@@ -1705,6 +1741,9 @@ impl Editor {
         if let Some(mut i) = found {
             if till { if direction > 0 { i = i.saturating_sub(1); } else { i = (i + 1).min(line.len().saturating_sub(1)); } }
             self.buf_mut().cursor.col = i;
+            true
+        } else {
+            false
         }
     }
 

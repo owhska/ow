@@ -1657,6 +1657,54 @@ fn leader_lw_toggles_line_wrap() {
 }
 
 #[test]
+fn vim_find_waits_visibly_and_backward_word_motion_works() {
+    let dir = tmpdir("vim-find-backward-word");
+    let mut e = editor_in(&dir);
+    e.vim_mode = VimMode::Normal;
+    e.buf_mut().set_text("alpha beta");
+
+    keys(&mut e, "f");
+    assert_eq!(e.vim_pending, "find-f");
+    assert_eq!(e.msg, "f: ");
+    keys(&mut e, "b");
+    assert!(e.vim_pending.is_empty());
+    assert_eq!(e.buf().cursor, Pos::new(0, 6));
+    assert!(e.msg.is_empty());
+
+    keys(&mut e, "b");
+    assert_eq!(e.buf().cursor, Pos::new(0, 0));
+    keys(&mut e, "b");
+    assert_eq!(e.msg, "Beginning of buffer");
+    keys(&mut e, "f z");
+    assert_eq!(e.buf().cursor, Pos::new(0, 0));
+    assert_eq!(e.msg, "Character not found on line");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn leader_comment_toggles_visual_selection() {
+    let dir = tmpdir("leader-comment-selection");
+    let path = dir.join("sample.rs");
+    std::fs::write(&path, "alpha\nbeta\n").unwrap();
+    let mut e = editor_in(&dir);
+    let index = e.open_path(&path).unwrap();
+    e.switch_to(index);
+    e.buf_mut().set_text("alpha\nbeta\n");
+    e.vim_mode = VimMode::Normal;
+
+    keys(&mut e, "V j SPC c m");
+
+    assert_eq!(e.buf().lines, vec!["// alpha", "// beta"]);
+    assert_eq!(e.vim_mode, VimMode::Normal);
+    assert!(!e.buf().mark_active);
+
+    e.buf_mut().cursor = Pos::new(0, 0);
+    keys(&mut e, "V j SPC c m");
+    assert_eq!(e.buf().lines, vec!["alpha", "beta"]);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn wrap_segments_split_display_columns() {
     assert_eq!(crate::editor::wrap_segments("abcdefgh", 8, 4), vec![(0, 4), (4, 8), (8, 8)]);
     assert_eq!(crate::editor::wrap_segments("ab\tc", 4, 4), vec![(0, 4), (4, 5)]);

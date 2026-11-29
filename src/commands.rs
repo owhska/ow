@@ -460,7 +460,13 @@ impl Editor {
             return None;
         }
         let (a, e) = if m <= b.cursor { (m, b.cursor) } else { (b.cursor, m) };
-        let end = if e.col == 0 && e.line > a.line { e.line - 1 } else { e.line };
+        let end = if matches!(self.vim_mode, VimMode::VisualLine | VimMode::VisualBlock) {
+            e.line
+        } else if e.col == 0 && e.line > a.line {
+            e.line - 1
+        } else {
+            e.line
+        };
         Some((a.line, end))
     }
 
@@ -505,7 +511,7 @@ impl Editor {
         b.cursor = b.clamp(b.cursor);
     }
 
-    fn comment_dwim(&mut self) {
+    pub(crate) fn comment_dwim(&mut self) {
         let Some(tok) = self.buf().hl.comment_token() else {
             self.say("No comment syntax known for this language");
             return;
