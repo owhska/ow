@@ -276,8 +276,11 @@ impl Buffer {
         buffer.path = Some(path.to_path_buf());
 
         // Check if it's an image
-        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-        let is_image = matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp");
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+        let is_image = matches!(
+            ext.as_str(),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tiff" | "tif" | "avif" | "qoi"
+        );
 
         if is_image {
             if let Ok(img) = image::open(path) {

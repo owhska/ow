@@ -242,6 +242,17 @@ impl<'a> Widget for ImageWidget<'a> {
             return;
         }
 
+        // Limpa toda a área da janela com a cor de fundo limpa para garantir
+        // que nenhum caractere remanescente (texto/binário) de outros buffers fique visível nas margens.
+        let clear_style = Style::default().bg(Color::Rgb(BG_COLOR.0, BG_COLOR.1, BG_COLOR.2));
+        for y in 0..area.height {
+            for x in 0..area.width {
+                if let Some(cell) = buf.cell_mut((area.x + x, area.y + y)) {
+                    cell.set_symbol(" ").set_style(clear_style);
+                }
+            }
+        }
+
         let orig_w = full_img.width() as f32;
         let orig_h = full_img.height() as f32;
 

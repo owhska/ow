@@ -2866,6 +2866,20 @@ impl Editor {
         let Some((target_win_id, rect)) = found else { return };
 
         if matches!(ev.kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown) {
+            if target_win_id == self.active_win_id && self.buf().kind == BufKind::Image {
+                let b = self.buf_mut();
+                if ev.kind == MouseEventKind::ScrollUp {
+                    b.image_zoom = (b.image_zoom * 1.15).min(20.0);
+                } else {
+                    b.image_zoom = (b.image_zoom / 1.15).max(1.0);
+                    if (b.image_zoom - 1.0).abs() < 0.05 {
+                        b.image_zoom = 1.0;
+                        b.image_pan_x = 0;
+                        b.image_pan_y = 0;
+                    }
+                }
+                return;
+            }
             if target_win_id == self.active_win_id {
                 for _ in 0..3 {
                     if ev.kind == MouseEventKind::ScrollUp {
@@ -2952,6 +2966,8 @@ impl Editor {
                 }
             }
             MouseEventKind::Drag(MouseButton::Left) if self.buf().kind == BufKind::Dired => {}
+            MouseEventKind::Down(MouseButton::Left) if self.buf().kind == BufKind::Image => {}
+            MouseEventKind::Drag(MouseButton::Left) if self.buf().kind == BufKind::Image => {}
             MouseEventKind::Down(MouseButton::Left) => {
                 let text_h = (rect.height as usize).saturating_sub(1);
                 let click_rel_y = (ev.row as usize).saturating_sub(rect.y as usize);
