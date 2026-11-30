@@ -159,6 +159,7 @@ fn main() -> io::Result<()> {
         DisableBracketedPaste,
         DisableMouseCapture
     );
+    image_widget::clear_terminal_graphics();
     ratatui::restore();
     res
 }

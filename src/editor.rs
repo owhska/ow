@@ -884,6 +884,7 @@ impl Editor {
 
     pub fn switch_to(&mut self, idx: usize) {
         if idx != self.cur {
+            crate::image_widget::clear_terminal_graphics();
             self.vim_goal_col = None;
             self.prev_cur = Some(self.cur);
             self.search_highlight = None;
@@ -1222,6 +1223,7 @@ impl Editor {
     }
 
     pub fn kill_buffer_idx(&mut self, idx: usize) {
+        crate::image_widget::clear_terminal_graphics();
         self.search_highlight = None;
         if self.bufs.len() == 1 {
             self.pending_loads.retain(|load| load.buffer_index != idx);
@@ -3743,6 +3745,7 @@ impl Editor {
         if kind == BufKind::Image {
             match key {
                 "q" => {
+                    crate::image_widget::clear_terminal_graphics();
                     let i = self.cur;
                     self.kill_buffer_idx(i);
                     return true;
@@ -3802,6 +3805,7 @@ impl Editor {
                     return true;
                 }
                 "t" | "m" => {
+                    crate::image_widget::clear_terminal_graphics();
                     let b = self.buf_mut();
                     b.image_render_mode = match b.image_render_mode {
                         ImageRenderMode::Auto => ImageRenderMode::Graphic,

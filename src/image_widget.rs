@@ -65,16 +65,16 @@ impl<'a> ImageWidget<'a> {
 
     pub fn active_protocol(&self) -> GraphicProtocol {
         match self.buffer.image_render_mode {
-            ImageRenderMode::Auto => detect_protocol(),
+            ImageRenderMode::Quadrants => GraphicProtocol::None,
             ImageRenderMode::Graphic => {
                 let detected = detect_protocol();
                 if detected != GraphicProtocol::None {
                     detected
                 } else {
-                    GraphicProtocol::Kitty // default graphic attempt
+                    GraphicProtocol::Kitty
                 }
             }
-            ImageRenderMode::Quadrants => GraphicProtocol::None,
+            ImageRenderMode::Auto => GraphicProtocol::None,
         }
     }
 
@@ -85,6 +85,10 @@ impl<'a> ImageWidget<'a> {
             GraphicProtocol::None => "Quadrants",
         }
     }
+}
+
+pub fn clear_terminal_graphics() {
+    write_graphic_command("\x1b_Ga=d,d=a\x1b\\");
 }
 
 const BG_COLOR: (u8, u8, u8) = (20, 20, 20);

@@ -1037,6 +1037,13 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
     let area = frame.area();
     let (width, height) = (area.width as usize, area.height as usize);
 
+    let any_image_visible = editor.windows.iter().any(|w| {
+        w.buf_idx < editor.bufs.len() && editor.bufs[w.buf_idx].kind == BufKind::Image
+    });
+    if !any_image_visible {
+        crate::image_widget::clear_terminal_graphics();
+    }
+
     editor.screen_w = area.width;
     editor.screen_h = area.height;
 
