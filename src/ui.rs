@@ -323,26 +323,25 @@ fn render_window(
             width: rect.width,
             height: text_height,
         };
-        let image_widget = ImageWidget::new(&editor.bufs[window.buf_idx]);
+        let image_widget = ImageWidget::new(&mut editor.bufs[window.buf_idx]);
         image_widget.render(img_rect, frame_buffer);
 
         let buffer = &editor.bufs[window.buf_idx];
         let mode_line_y = rect.y + rect.height.saturating_sub(1);
         let mode_style = status_line_style(is_active);
         frame_buffer.set_string(rect.x, mode_line_y, " ".repeat(rect.width as usize), mode_style);
-        let mode_name = match buffer.image_render_mode {
-            ImageRenderMode::Auto => format!("Auto:{}", image_widget.active_protocol_name()),
-            ImageRenderMode::Graphic => "Graphic".to_string(),
-            ImageRenderMode::Quadrants => "Quadrants".to_string(),
+        let mode_str = match buffer.image_render_mode {
+            crate::buffer::ImageRenderMode::Graphic => "Graphic",
+            crate::buffer::ImageRenderMode::Quadrants => "Quadrants",
         };
         let info = if let Some(img) = &buffer.image_data {
             format!(
-                " {} ({}x{}) | Zoom: {:.0}% | [+/-: zoom, hjkl: pan, f: fit, t: mode] [{}]",
+                " {} ({}x{}) | Mode: {} (t: toggle) | Zoom: {:.0}% | [+/-: zoom, hjkl: pan, f: fit]",
                 buffer.name,
                 img.width(),
                 img.height(),
+                mode_str,
                 buffer.image_zoom * 100.0,
-                mode_name,
             )
         } else {
             format!(" {} [Image]", buffer.name)
@@ -1037,10 +1036,12 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
     let area = frame.area();
     let (width, height) = (area.width as usize, area.height as usize);
 
-    let any_image_visible = editor.windows.iter().any(|w| {
-        w.buf_idx < editor.bufs.len() && editor.bufs[w.buf_idx].kind == BufKind::Image
+    let any_graphic_visible = editor.windows.iter().any(|w| {
+        w.buf_idx < editor.bufs.len()
+            && editor.bufs[w.buf_idx].kind == BufKind::Image
+            && editor.bufs[w.buf_idx].image_render_mode == crate::buffer::ImageRenderMode::Graphic
     });
-    if !any_image_visible {
+    if !any_graphic_visible {
         crate::image_widget::clear_terminal_graphics();
     }
 
@@ -1179,6 +1180,9 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
             );
         }
     }
+
+    // Limpa a linha inferior inteira (echo area / minibuffer) para não deixar resíduos na tela
+    frame_buffer.set_string(0, echo_y, " ".repeat(width), Style::default());
 
     match &editor.mode {
         Mode::Prompt(prompt) => {

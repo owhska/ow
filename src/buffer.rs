@@ -53,9 +53,8 @@ pub enum BufKind {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ImageRenderMode {
-    Auto,
-    Graphic,
     Quadrants,
+    Graphic,
 }
 
 /// Git gutter marks (0 = none).
@@ -110,6 +109,8 @@ pub struct Buffer {
     pub image_pan_x: i32,
     pub image_pan_y: i32,
     pub image_render_mode: ImageRenderMode,
+    pub image_graphic_dirty: bool,
+    pub image_last_rendered_area: (u16, u16, u16, u16),
 }
 
 pub fn byte_of(s: &str, col: usize) -> usize {
@@ -176,7 +177,9 @@ impl Buffer {
             image_zoom: 1.0,
             image_pan_x: 0,
             image_pan_y: 0,
-            image_render_mode: ImageRenderMode::Auto,
+            image_render_mode: ImageRenderMode::Quadrants,
+            image_graphic_dirty: true,
+            image_last_rendered_area: (0, 0, 0, 0),
         }
     }
 

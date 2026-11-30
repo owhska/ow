@@ -21,11 +21,6 @@ pub fn detect_protocol() -> GraphicProtocol {
     if std::env::var("OW_NO_GRAPHICS").is_ok() {
         return GraphicProtocol::None;
     }
-    // Dentro do tmux, protocolos gráficos requerem 'allow-passthrough on' explícito no tmux.conf,
-    // caso contrário as sequências são engolidas. O fallback automático para tmux é Quadrantes.
-    if std::env::var("TMUX").is_ok() {
-        return GraphicProtocol::None;
-    }
     // Kitty Graphics Protocol: Kitty, Ghostty
     if std::env::var("KITTY_WINDOW_ID").is_ok()
         || std::env::var("GHOSTTY_RESOURCES_DIR").is_ok()
@@ -47,19 +42,69 @@ pub fn detect_protocol() -> GraphicProtocol {
         }
     }
     if std::env::var("WEZTERM_PANE").is_ok() {
-        return GraphicProtocol::Kitty;
+        return GraphicProtocol::ITerm2;
     }
-
     GraphicProtocol::None
 }
 
-#[derive(Clone, Copy)]
+fn to_base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+pub fn write_graphic_bytes(bytes: &[u8]) {
+    let mut stdout = io::stdout().lock();
+    if std::env::var("TMUX").is_ok() {
+        let mut escaped = Vec::with_capacity(bytes.len() * 2 + 16);
+        escaped.extend_from_slice(b"\x1bPtmux;");
+        for &b in bytes {
+            if b == 0x1b {
+                escaped.extend_from_slice(b"\x1b\x1b");
+            } else {
+                escaped.push(b);
+            }
+        }
+        escaped.extend_from_slice(b"\x1b\\");
+        let _ = stdout.write_all(&escaped);
+    } else {
+        let _ = stdout.write_all(bytes);
+    }
+    let _ = stdout.flush();
+}
+
+pub fn write_graphic_command(cmd: &str) {
+    write_graphic_bytes(cmd.as_bytes());
+}
+
+pub fn clear_terminal_graphics() {
+    write_graphic_command("\x1b_Ga=d,d=a,q=2\x1b\\");
+}
+
 pub struct ImageWidget<'a> {
-    pub buffer: &'a Buffer,
+    pub buffer: &'a mut Buffer,
 }
 
 impl<'a> ImageWidget<'a> {
-    pub fn new(buffer: &'a Buffer) -> Self {
+    pub fn new(buffer: &'a mut Buffer) -> Self {
         Self { buffer }
     }
 
@@ -74,21 +119,8 @@ impl<'a> ImageWidget<'a> {
                     GraphicProtocol::Kitty
                 }
             }
-            ImageRenderMode::Auto => GraphicProtocol::None,
         }
     }
-
-    pub fn active_protocol_name(&self) -> &'static str {
-        match self.active_protocol() {
-            GraphicProtocol::Kitty => "Kitty",
-            GraphicProtocol::ITerm2 => "iTerm2",
-            GraphicProtocol::None => "Quadrants",
-        }
-    }
-}
-
-pub fn clear_terminal_graphics() {
-    write_graphic_command("\x1b_Ga=d,d=a\x1b\\");
 }
 
 const BG_COLOR: (u8, u8, u8) = (20, 20, 20);
@@ -194,48 +226,6 @@ fn sharpen_downscaled(img: &image::DynamicImage) -> image::DynamicImage {
     image::DynamicImage::ImageRgba8(out)
 }
 
-fn to_base64(data: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for c in data.chunks(3) {
-        let n = (c[0] as u32) << 16
-            | (*c.get(1).unwrap_or(&0) as u32) << 8
-            | *c.get(2).unwrap_or(&0) as u32;
-        out.push(T[(n >> 18) as usize & 63] as char);
-        out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if c.len() > 1 {
-            T[(n >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        out.push(if c.len() > 2 {
-            T[n as usize & 63] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
-
-fn write_graphic_command(cmd: &str) {
-    let mut stdout = io::stdout().lock();
-    if std::env::var("TMUX").is_ok() {
-        // Envolve em passthrough do tmux: \x1bPtmux;\x1b<escaped>\x1b\
-        let mut escaped = String::with_capacity(cmd.len() * 2);
-        for byte in cmd.bytes() {
-            if byte == 0x1b {
-                escaped.push_str("\x1b\x1b");
-            } else {
-                escaped.push(byte as char);
-            }
-        }
-        let _ = write!(stdout, "\x1bPtmux;\x1b{}\x1b\\", escaped);
-    } else {
-        let _ = write!(stdout, "{}", cmd);
-    }
-    let _ = stdout.flush();
-}
-
 impl<'a> Widget for ImageWidget<'a> {
     fn render(self, area: Rect, buf: &mut RatatuiBuffer) {
         let Some(full_img) = &self.buffer.image_data else {
@@ -246,8 +236,8 @@ impl<'a> Widget for ImageWidget<'a> {
             return;
         }
 
-        // Limpa toda a área da janela com a cor de fundo limpa para garantir
-        // que nenhum caractere remanescente (texto/binário) de outros buffers fique visível nas margens.
+        // 1. Limpa toda a área da janela no frame_buffer com fundo limpo
+        // para garantir que nenhum resíduo de texto ou binário de buffers anteriores fique visível
         let clear_style = Style::default().bg(Color::Rgb(BG_COLOR.0, BG_COLOR.1, BG_COLOR.2));
         for y in 0..area.height {
             for x in 0..area.width {
@@ -264,7 +254,7 @@ impl<'a> Widget for ImageWidget<'a> {
             return;
         }
 
-        // Aplica Zoom e Pan se houver zoom ativo (> 1.0)
+        // 2. Aplica Zoom e Pan se houver zoom ativo (> 1.0)
         let cropped_img = if self.buffer.image_zoom > 1.01 {
             let crop_w = (orig_w / self.buffer.image_zoom).clamp(2.0, orig_w);
             let crop_h = (orig_h / self.buffer.image_zoom).clamp(2.0, orig_h);
@@ -320,37 +310,69 @@ impl<'a> Widget for ImageWidget<'a> {
         let offset_y = (area.height.saturating_sub(term_rows)) / 2;
 
         let protocol = self.active_protocol();
-
-        // Se suportar protocolo gráfico nativo (Kitty ou iTerm2), envia diretamente em alta definição
         if protocol != GraphicProtocol::None {
-            let mut png_bytes = Vec::new();
-            let mut cursor = Cursor::new(&mut png_bytes);
-            if cropped_img.write_to(&mut cursor, image::ImageFormat::Png).is_ok() {
-                let b64 = to_base64(&png_bytes);
-                let screen_x = area.x + offset_x + 1; // 1-based ANSI
-                let screen_y = area.y + offset_y + 1; // 1-based ANSI
+            let current_area = (area.x, area.y, area.width, area.height);
+            let needs_send = self.buffer.image_graphic_dirty || self.buffer.image_last_rendered_area != current_area;
 
-                let cmd = match protocol {
-                    GraphicProtocol::Kitty => {
-                        format!(
-                            "\x1b[{};{}H\x1b_Ga=T,f=100,c={},r={},q=2;{}\x1b\\",
-                            screen_y, screen_x, term_cols, term_rows, b64
-                        )
-                    }
-                    GraphicProtocol::ITerm2 => {
-                        format!(
-                            "\x1b[{};{}H\x1b]1337;File=inline=1;width={};height={};preserveAspectRatio=1:{}\x07",
-                            screen_y, screen_x, term_cols, term_rows, b64
-                        )
-                    }
-                    GraphicProtocol::None => unreachable!(),
+            if needs_send {
+                let max_target_px_w = (term_cols as u32 * 16).min(1920);
+                let max_target_px_h = (term_rows as u32 * 32).min(1080);
+                let img_to_send = if cropped_img.width() > max_target_px_w || cropped_img.height() > max_target_px_h {
+                    cropped_img.resize(max_target_px_w, max_target_px_h, FilterType::Lanczos3)
+                } else {
+                    cropped_img.clone()
                 };
 
-                write_graphic_command(&cmd);
+                let mut png_bytes = Vec::new();
+                let mut cursor = Cursor::new(&mut png_bytes);
+                if img_to_send.write_to(&mut cursor, image::ImageFormat::Png).is_ok() {
+                    let b64 = to_base64(&png_bytes);
+                    let screen_x = area.x + offset_x + 1; // 1-based ANSI
+                    let screen_y = area.y + offset_y + 1; // 1-based ANSI
+
+                    clear_terminal_graphics();
+
+                    match protocol {
+                        GraphicProtocol::Kitty => {
+                            write_graphic_command(&format!("\x1b[{};{}H", screen_y, screen_x));
+                            const CHUNK_SIZE: usize = 2048;
+                            let total = b64.len();
+                            let mut offset = 0;
+                            while offset < total {
+                                let end = (offset + CHUNK_SIZE).min(total);
+                                let chunk = &b64[offset..end];
+                                let is_last = end == total;
+                                let m = if is_last { 0 } else { 1 };
+                                let cmd = if offset == 0 {
+                                    format!(
+                                        "\x1b_Ga=T,f=100,c={},r={},q=2,m={};{}\x1b\\",
+                                        term_cols, term_rows, m, chunk
+                                    )
+                                } else {
+                                    format!("\x1b_Gm={};{}\x1b\\", m, chunk)
+                                };
+                                write_graphic_command(&cmd);
+                                offset = end;
+                            }
+                        }
+                        GraphicProtocol::ITerm2 => {
+                            let cmd = format!(
+                                "\x1b[{};{}H\x1b]1337;File=inline=1;width={};height={};preserveAspectRatio=1:{}\x07",
+                                screen_y, screen_x, term_cols, term_rows, b64
+                            );
+                            write_graphic_command(&cmd);
+                        }
+                        GraphicProtocol::None => unreachable!(),
+                    }
+
+                    self.buffer.image_graphic_dirty = false;
+                    self.buffer.image_last_rendered_area = current_area;
+                }
             }
+            return;
         }
 
-        // --- Renderizador de Quadrantes Unicode 2x2 com Lanczos3 & Unsharp Mask ---
+        // 3. Redimensiona usando Lanczos3 exato e aplica Unsharp Mask
         let downscaled = cropped_img.resize_exact(quad_w, quad_h, FilterType::Lanczos3);
         let scaled_img = if cur_w > quad_w as f32 || cur_h > quad_h as f32 {
             sharpen_downscaled(&downscaled)
@@ -358,6 +380,7 @@ impl<'a> Widget for ImageWidget<'a> {
             downscaled
         };
 
+        // 4. Renderiza os 4 sub-pixels de cada caractere via glifos de Quadrante 2x2
         for row in 0..term_rows {
             let canvas_y = area.y + offset_y + row;
             let img_y0 = (row as u32) * 2;

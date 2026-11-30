@@ -3753,6 +3753,7 @@ impl Editor {
                 "+" | "=" | "z" | "i" => {
                     let b = self.buf_mut();
                     b.image_zoom = (b.image_zoom * 1.25).min(20.0);
+                    b.image_graphic_dirty = true;
                     return true;
                 }
                 "-" | "_" | "Z" | "o" => {
@@ -3763,6 +3764,7 @@ impl Editor {
                         b.image_pan_x = 0;
                         b.image_pan_y = 0;
                     }
+                    b.image_graphic_dirty = true;
                     return true;
                 }
                 "0" | "f" => {
@@ -3770,6 +3772,7 @@ impl Editor {
                     b.image_zoom = 1.0;
                     b.image_pan_x = 0;
                     b.image_pan_y = 0;
+                    b.image_graphic_dirty = true;
                     return true;
                 }
                 "h" | "<left>" => {
@@ -3777,6 +3780,7 @@ impl Editor {
                     if let Some(img) = &b.image_data {
                         let step = ((img.width() as f32 * 0.06) / b.image_zoom).max(4.0) as i32;
                         b.image_pan_x = b.image_pan_x.saturating_sub(step);
+                        b.image_graphic_dirty = true;
                     }
                     return true;
                 }
@@ -3785,6 +3789,7 @@ impl Editor {
                     if let Some(img) = &b.image_data {
                         let step = ((img.width() as f32 * 0.06) / b.image_zoom).max(4.0) as i32;
                         b.image_pan_x = b.image_pan_x.saturating_add(step);
+                        b.image_graphic_dirty = true;
                     }
                     return true;
                 }
@@ -3793,6 +3798,7 @@ impl Editor {
                     if let Some(img) = &b.image_data {
                         let step = ((img.height() as f32 * 0.06) / b.image_zoom).max(4.0) as i32;
                         b.image_pan_y = b.image_pan_y.saturating_sub(step);
+                        b.image_graphic_dirty = true;
                     }
                     return true;
                 }
@@ -3801,17 +3807,21 @@ impl Editor {
                     if let Some(img) = &b.image_data {
                         let step = ((img.height() as f32 * 0.06) / b.image_zoom).max(4.0) as i32;
                         b.image_pan_y = b.image_pan_y.saturating_add(step);
+                        b.image_graphic_dirty = true;
                     }
                     return true;
                 }
                 "t" | "m" => {
-                    crate::image_widget::clear_terminal_graphics();
                     let b = self.buf_mut();
-                    b.image_render_mode = match b.image_render_mode {
-                        ImageRenderMode::Auto => ImageRenderMode::Graphic,
-                        ImageRenderMode::Graphic => ImageRenderMode::Quadrants,
-                        ImageRenderMode::Quadrants => ImageRenderMode::Auto,
-                    };
+                    if b.image_render_mode == ImageRenderMode::Graphic {
+                        b.image_render_mode = ImageRenderMode::Quadrants;
+                        crate::image_widget::clear_terminal_graphics();
+                        self.say("Image mode: Unicode Quadrants (Text fallback)");
+                    } else {
+                        b.image_render_mode = ImageRenderMode::Graphic;
+                        b.image_graphic_dirty = true;
+                        self.say("Image mode: Terminal Graphics Protocol (Kitty / iTerm2)");
+                    }
                     return true;
                 }
                 _ => return false,
