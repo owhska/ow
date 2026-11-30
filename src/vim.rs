@@ -1940,8 +1940,8 @@ impl Editor {
             }
             "w" => {
                 let mut s = p.col.min(line.len());
-                let mut e = s;
-                if s == line.len() && s > 0 { s -= 1; e = s; }
+                if s == line.len() && s > 0 { s -= 1; }
+                let mut e;
                 if line.get(s).is_some_and(|&c| crate::buffer::is_word(c)) {
                     while s > 0 && crate::buffer::is_word(line[s-1]) { s -= 1; }
                     e = s;

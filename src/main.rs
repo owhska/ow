@@ -5,6 +5,7 @@ mod editor;
 #[cfg(test)]
 mod editor_tests;
 mod git;
+mod image_widget;
 mod keys;
 mod langs;
 mod syntax;

@@ -6,6 +6,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
+use image::DynamicImage;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub struct Pos {
@@ -34,7 +35,7 @@ pub enum LineMeta {
     Buf(String),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum BufKind {
     File,
     GitStatus,
@@ -47,6 +48,7 @@ pub enum BufKind {
     Dired,
     List,
     Help,
+    Image,
 }
 
 /// Git gutter marks (0 = none).
@@ -96,6 +98,7 @@ pub struct Buffer {
     undo: Vec<Edit>,
     redo: Vec<Edit>,
     saved_len: Option<usize>,
+    pub image_data: Option<DynamicImage>,
 }
 
 pub fn byte_of(s: &str, col: usize) -> usize {
@@ -158,6 +161,7 @@ impl Buffer {
             undo: Vec::new(),
             redo: Vec::new(),
             saved_len: Some(0),
+            image_data: None,
         }
     }
 
@@ -249,6 +253,29 @@ impl Buffer {
     }
 
     pub fn load(path: &Path) -> io::Result<Self> {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let mut buffer = Buffer::new(&name);
+        buffer.path = Some(path.to_path_buf());
+
+        // Check if it's an image
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        let is_image = matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp");
+
+        if is_image {
+            if let Ok(img) = image::open(path) {
+                buffer.kind = BufKind::Image;
+                buffer.image_data = Some(img);
+                if let Ok(metadata) = std::fs::metadata(path) {
+                    buffer.mtime = metadata.modified().ok();
+                    buffer.file_size = Some(metadata.len());
+                }
+                return Ok(buffer);
+            }
+        }
+
         let file = std::fs::File::open(path)?;
         let mapping = if file.metadata()?.len() > 0 {
             // The mapping is detached before this editor replaces the file.
@@ -259,14 +286,6 @@ impl Buffer {
         let bytes = mapping.as_deref().unwrap_or(&[]);
         let binary = bytes.iter().take(8192).any(|&byte| byte == 0);
         let text = String::from_utf8_lossy(bytes);
-
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_default();
-
-        let mut buffer = Buffer::new(&name);
-        buffer.path = Some(path.to_path_buf());
 
         let first = text.lines().next().unwrap_or("").to_string();
         buffer.hl = Highlighter::detect(Some(path), &first);

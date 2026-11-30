@@ -1,10 +1,12 @@
 //! Rendering with ratatui: text area, git gutter, mode line, echo area.
 use crate::buffer::*;
 use crate::editor::*;
-use crate::syntax::{is_basic_theme, is_solar_theme, terminal_theme_style};
+use crate::image_widget::ImageWidget;
 use crate::syntax::palette::*;
+use crate::syntax::{is_basic_theme, is_solar_theme, terminal_theme_style};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::widgets::Widget;
 use ratatui::Frame;
 use std::sync::Arc;
 use unicode_width::UnicodeWidthChar;
@@ -313,6 +315,11 @@ fn render_window(
     if window.buf_idx >= editor.bufs.len() {
         return;
     }
+    if editor.bufs[window.buf_idx].kind == BufKind::Image {
+        let image_widget = ImageWidget::new(&editor.bufs[window.buf_idx]);
+        image_widget.render(rect, frame_buffer);
+        return;
+    }
     if editor.bufs[window.buf_idx].kind == BufKind::Terminal {
         let resize_error = editor
             .terminal
@@ -334,6 +341,7 @@ fn render_window(
     let search_highlight = editor.search_highlight;
 
     let buffer = &mut editor.bufs[window.buf_idx];
+
     let git_gutter_width = if buffer.kind == BufKind::File && buffer.git_tracked {
         1
     } else {
