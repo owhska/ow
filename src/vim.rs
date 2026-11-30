@@ -36,7 +36,7 @@ impl Editor {
             if self.vim_pending == "g" {
                 self.vim_pending.clear();
                 if n == "g" {
-                    let last_line = self.buf().lines.len().saturating_sub(1);
+                    let last_line = self.buf().line_count().saturating_sub(1);
                     self.buf_mut().cursor = Pos::new(1.min(last_line), 2);
                 }
                 return true;
@@ -269,8 +269,8 @@ impl Editor {
                 // Auto-pair backspace: if between an empty pair (), {}, [], "", '', <>
                 let b = self.buf_mut();
 
-                if b.cursor.col > 0 && b.cursor.line < b.lines.len() {
-                    let line = &b.lines[b.cursor.line];
+                if b.cursor.col > 0 && b.cursor.line < b.line_count() {
+                    let line = b.line_text(b.cursor.line).unwrap_or_default();
                     let col = b.cursor.col;
                     let chars: Vec<char> = line.chars().collect();
 
@@ -355,7 +355,7 @@ impl Editor {
             "<down>" => {
                 let b = self.buf_mut();
 
-                if b.cursor.line + 1 < b.lines.len() {
+                if b.cursor.line + 1 < b.line_count() {
                     b.cursor.line += 1;
                     b.cursor.col = b.cursor.col.min(b.line_len(b.cursor.line));
                 }
@@ -371,8 +371,8 @@ impl Editor {
             if let Some(c) = key.ch {
                 let b = self.buf_mut();
 
-                if b.cursor.line < b.lines.len() {
-                    let line = &b.lines[b.cursor.line];
+                if b.cursor.line < b.line_count() {
+                    let line = b.line_text(b.cursor.line).unwrap_or_default();
                     let chars: Vec<char> = line.chars().collect();
 
                     // If the user types a closing delimiter that is already in
@@ -434,7 +434,7 @@ impl Editor {
             self.buf_mut().goal = None;
         }
         let goal = *self.vim_goal_col.get_or_insert(cursor.col);
-        let last_line = self.buf().lines.len().saturating_sub(1);
+        let last_line = self.buf().line_count().saturating_sub(1);
         let line = if down {
             cursor.line.saturating_add(1).min(last_line)
         } else {
@@ -645,7 +645,7 @@ impl Editor {
         self.buf_mut().group += 1;
 
         for line in first..=last {
-            let text = self.buf().lines[line].clone();
+            let text = self.buf().line_text(line).unwrap_or_default();
             if right {
                 if !text.is_empty() {
                     self.buf_mut().insert(Pos::new(line, 0), &unit);
@@ -806,7 +806,7 @@ impl Editor {
             if let Some(c) = key.ch {
                 let b = self.buf_mut();
 
-                if b.cursor.line < b.lines.len() {
+                if b.cursor.line < b.line_count() {
                     let at = b.cursor;
 
                     if let Some(next) = b.next_pos(at) {
@@ -881,7 +881,7 @@ impl Editor {
             let mut linewise = false;
             if n.len()==1 && n.chars().next()==Some(op) {
                 linewise=true;
-                end=Pos::new((start.line+count-1).min(self.buf().lines.len()-1),0);
+                end=Pos::new((start.line+count-1).min(self.buf().line_count()-1),0);
             } else { match n {
                 "w" => end=self.vim_word_forward_pos(start,count),
                 "b" => end=self.vim_word_backward_pos(start,count),
@@ -895,11 +895,11 @@ impl Editor {
                     self.buf_mut().cursor=start;
                     if let Some(next)=self.buf().next_pos(end) { end=next; }
                 }
-                "$" => { linewise=false; end=Pos::new(start.line,(start.line..(start.line+count).min(self.buf().lines.len())).last().map(|l| self.buf().line_len(l)).unwrap_or(start.col)); }
+                "$" => { linewise=false; end=Pos::new(start.line,(start.line..(start.line+count).min(self.buf().line_count())).last().map(|l| self.buf().line_len(l)).unwrap_or(start.col)); }
                 "0" | "^" | "_" => { end=Pos::new(start.line, if n=="0" {0} else {self.buf().indent_of(start.line).chars().count()}); }
                 "h" | "<left>" => { for _ in 0..count { if let Some(p)=self.buf().prev_pos(end) {end=p;} } }
                 "l" | "<right>" => { for _ in 0..count { if let Some(p)=self.buf().next_pos(end) {end=p;} } }
-                "j" | "<down>" => { linewise=true; end=Pos::new((start.line+count).min(self.buf().lines.len()-1),start.col); }
+                "j" | "<down>" => { linewise=true; end=Pos::new((start.line+count).min(self.buf().line_count()-1),start.col); }
                 "k" | "<up>" => { linewise=true; end=Pos::new(start.line.saturating_sub(count),start.col); }
                 "G" => { linewise=true; end=self.buf().end(); }
                 _ => {
@@ -1242,7 +1242,7 @@ impl Editor {
 
             if n == "g" {
                 let target=if self.vim_count>0 { self.vim_count.saturating_sub(1) } else {0};
-                let last=self.buf().lines.len().saturating_sub(1);
+                let last=self.buf().line_count().saturating_sub(1);
                 self.buf_mut().cursor=Pos::new(target.min(last),0);
                 self.vim_count=0;
                 return true;
@@ -1401,7 +1401,7 @@ impl Editor {
             }
             "G" => {
                 if had_count {
-                    let line=count.saturating_sub(1).min(self.buf().lines.len()-1);
+                    let line=count.saturating_sub(1).min(self.buf().line_count()-1);
                     self.buf_mut().cursor=Pos::new(line,0);
                 } else { self.eob(); }
                 self.vim_count=0;
@@ -1576,12 +1576,13 @@ impl Editor {
     fn vim_select_all_occurrences(&mut self) {
         let Some(word) = self.word_under_cursor() else { self.say("No word under cursor"); return; };
         let line_no = self.buf().cursor.line;
-        let line = self.buf().lines[line_no].clone();
+        let line = self.buf().line_text(line_no).unwrap_or_default();
         let chars: Vec<char> = line.chars().collect();
         let mut start_col = self.buf().cursor.col.min(chars.len());
         while start_col > 0 && crate::buffer::is_word(chars[start_col - 1]) { start_col -= 1; }
         let mut matches = Vec::new();
-        for (li, text) in self.buf().lines.iter().enumerate() {
+        for li in 0..self.buf().line_count() {
+            let text = self.buf().line_text(li).unwrap_or_default();
             let chars: Vec<char> = text.chars().collect();
             let mut col = 0usize;
             while col + word.chars().count() <= chars.len() {
@@ -1637,7 +1638,7 @@ impl Editor {
         let b = self.buf();
         let mut rows = Vec::new();
         for line in lo..=hi {
-            let chars: Vec<char> = b.lines[line].chars().collect();
+            let chars: Vec<char> = b.line_text(line).unwrap_or_default().chars().collect();
             let start = left.min(chars.len());
             let end = (right + 1).min(chars.len());
             rows.push(chars[start..end].iter().copied().collect::<String>());
@@ -1658,7 +1659,7 @@ impl Editor {
         let Some((lo, hi, left, right)) = self.vim_block_bounds() else { return; };
         let mut rows = Vec::new();
         for line in lo..=hi {
-            let chars: Vec<char> = self.buf().lines[line].chars().collect();
+            let chars: Vec<char> = self.buf().line_text(line).unwrap_or_default().chars().collect();
             let start = left.min(chars.len());
             let end = (right + 1).min(chars.len());
             rows.push(chars[start..end].iter().copied().collect::<String>());
@@ -1691,19 +1692,22 @@ impl Editor {
 
     fn vim_resolve_conflict(&mut self, keep_ours: bool) {
         let cur = self.buf().cursor.line;
-        let lines = &self.buf().lines;
+        let line_count = self.buf().line_count();
         let mut block = None;
-        for start in 0..lines.len() {
-            if !lines[start].starts_with("<<<<<<< ") { continue; }
-            let Some(sep) = (start + 1..lines.len()).find(|&i| lines[i].starts_with("=======")) else { continue; };
-            let Some(end) = (sep + 1..lines.len()).find(|&i| lines[i].starts_with(">>>>>>> ")) else { continue; };
+        for start in 0..line_count {
+            if !self.buf().line_text(start).is_some_and(|line| line.starts_with("<<<<<<< ")) { continue; }
+            let Some(sep) = (start + 1..line_count).find(|&i| self.buf().line_text(i).is_some_and(|line| line.starts_with("======="))) else { continue; };
+            let Some(end) = (sep + 1..line_count).find(|&i| self.buf().line_text(i).is_some_and(|line| line.starts_with(">>>>>>> "))) else { continue; };
             if cur >= start && cur <= end { block = Some((start, sep, end)); break; }
         }
         let Some((start, sep, end)) = block else { self.say("No conflict at point"); return; };
-        let mut selected = if keep_ours { lines[start + 1..sep].join("\n") } else { lines[sep + 1..end].join("\n") };
-        if end + 1 < lines.len() { selected.push('\n'); }
+        let (selected_start, selected_end) = if keep_ours { (start + 1, sep) } else { (sep + 1, end) };
+        let mut selected = (selected_start..selected_end)
+            .filter_map(|line| self.buf().line_text(line))
+            .collect::<Vec<_>>().join("\n");
+        if end + 1 < line_count { selected.push('\n'); }
         let start_pos = Pos::new(start, 0);
-        let end_pos = if end + 1 < lines.len() { Pos::new(end + 1, 0) } else { self.buf().end() };
+        let end_pos = if end + 1 < line_count { Pos::new(end + 1, 0) } else { self.buf().end() };
         let b = self.buf_mut();
         b.begin_undo_group();
         b.delete(start_pos, end_pos);
@@ -1719,9 +1723,9 @@ impl Editor {
         let b = self.buf();
         let cur = b.cursor.line;
         let target = if forward {
-            (cur + 1..b.lines.len()).find(|&i| b.lines[i].starts_with("<<<<<<< "))
+            (cur + 1..b.line_count()).find(|&i| b.line_text(i).is_some_and(|line| line.starts_with("<<<<<<< ")))
         } else {
-            (0..cur).rev().find(|&i| b.lines[i].starts_with("<<<<<<< "))
+            (0..cur).rev().find(|&i| b.line_text(i).is_some_and(|line| line.starts_with("<<<<<<< ")))
         };
         if let Some(line) = target {
             self.buf_mut().cursor = Pos::new(line, 0);
@@ -1731,7 +1735,7 @@ impl Editor {
 
     fn vim_find_char(&mut self, target: char, direction: i32, till: bool) -> bool {
         let b = self.buf();
-        let line: Vec<char> = b.lines.get(b.cursor.line).map(|s| s.chars().collect()).unwrap_or_default();
+        let line: Vec<char> = b.line_text(b.cursor.line).map(|s| s.chars().collect()).unwrap_or_default();
         let col = b.cursor.col.min(line.len());
         let found = if direction > 0 {
             ((col + 1)..line.len()).find(|&i| line[i] == target)
@@ -1757,7 +1761,7 @@ impl Editor {
             p = next;
         }
         let mut found = None;
-        for _ in 0..b.lines.iter().map(|l| l.chars().count()).sum::<usize>() {
+        for _ in 0..b.char_count() {
             if let Some(c) = b.char_at(p) {
                 if let Some((open, close)) = pairs.iter().find(|(o, c2)| c == *o || c == *c2) {
                     let forward = c == *open;
@@ -1823,8 +1827,17 @@ impl Editor {
                 return;
             }
 
-            let above = b.lines.remove(min_l - 1);
-            b.lines.insert(max_l, above);
+            let above = b.line_text(min_l - 1).unwrap_or_default();
+            let mut selected = (min_l..=max_l)
+                .filter_map(|line| b.line_text(line))
+                .collect::<Vec<_>>().join("\n");
+            selected.push('\n');
+            selected.push_str(&above);
+            b.replace(
+                Pos::new(min_l - 1, 0),
+                Pos::new(max_l, b.line_len(max_l)),
+                &selected,
+            );
 
             b.cursor.line -= 1;
 
@@ -1832,12 +1845,24 @@ impl Editor {
                 mark.line -= 1;
             }
         } else {
-            if max_l + 1 >= b.lines.len() {
+            if max_l + 1 >= b.line_count() {
                 return;
             }
 
-            let below = b.lines.remove(max_l + 1);
-            b.lines.insert(min_l, below);
+            let below = b.line_text(max_l + 1).unwrap_or_default();
+            let mut selected = below;
+            selected.push('\n');
+            selected.push_str(
+                &(min_l..=max_l)
+                    .filter_map(|line| b.line_text(line))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+            b.replace(
+                Pos::new(min_l, 0),
+                Pos::new(max_l + 1, b.line_len(max_l + 1)),
+                &selected,
+            );
 
             b.cursor.line += 1;
 
@@ -1899,19 +1924,19 @@ impl Editor {
     fn vim_object_range(&self, object: &str, around: bool) -> Option<(Pos, Pos)> {
         let b = self.buf();
         let p = b.cursor;
-        let line: Vec<char> = b.lines.get(p.line)?.chars().collect();
+        let line: Vec<char> = b.line_text(p.line)?.chars().collect();
         if line.is_empty() && object != "p" { return None; }
         let pair = match object {
             "p" => {
                 let mut first = p.line;
                 let mut last = p.line;
-                while first > 0 && !b.lines[first - 1].trim().is_empty() { first -= 1; }
-                while last + 1 < b.lines.len() && !b.lines[last + 1].trim().is_empty() { last += 1; }
+                while first > 0 && b.line_text(first - 1).is_some_and(|line| !line.trim().is_empty()) { first -= 1; }
+                while last + 1 < b.line_count() && b.line_text(last + 1).is_some_and(|line| !line.trim().is_empty()) { last += 1; }
                 if around {
-                    if last + 1 < b.lines.len() && b.lines[last + 1].trim().is_empty() { last += 1; }
-                    else if first > 0 && b.lines[first - 1].trim().is_empty() { first -= 1; }
+                    if last + 1 < b.line_count() && b.line_text(last + 1).is_some_and(|line| line.trim().is_empty()) { last += 1; }
+                    else if first > 0 && b.line_text(first - 1).is_some_and(|line| line.trim().is_empty()) { first -= 1; }
                 }
-                Some((Pos::new(first, 0), if last + 1 < b.lines.len() { Pos::new(last + 1, 0) } else { b.end() }))
+                Some((Pos::new(first, 0), if last + 1 < b.line_count() { Pos::new(last + 1, 0) } else { b.end() }))
             }
             "w" => {
                 let mut s = p.col.min(line.len());
@@ -1995,14 +2020,14 @@ impl Editor {
         let (a, z) = if linewise {
             let lo = start.line.min(end.line);
             let hi = start.line.max(end.line);
-            (Pos::new(lo,0), if hi+1 < b.lines.len() { Pos::new(hi+1,0) } else { b.end() })
+            (Pos::new(lo,0), if hi+1 < b.line_count() { Pos::new(hi+1,0) } else { b.end() })
         } else {
             if start <= end {(start,end)} else {(end,start)}
         };
         let (delete_start, delete_end, cursor_after_delete) = if op == 'd' && linewise {
             let lo = start.line.min(end.line);
             let hi = start.line.max(end.line);
-            if hi + 1 == b.lines.len() && lo > 0 {
+            if hi + 1 == b.line_count() && lo > 0 {
                 (Pos::new(lo - 1, b.line_len(lo - 1)), b.end(), Pos::new(lo - 1, 0))
             } else {
                 (a, z, a)
@@ -2041,7 +2066,7 @@ impl Editor {
     }
 
     fn vim_indent_lines(&mut self, first: usize, last: usize) {
-        let last = last.min(self.buf().lines.len().saturating_sub(1));
+        let last = last.min(self.buf().line_count().saturating_sub(1));
         let first = first.min(last);
         let indent_unit = if self.buf().use_tabs {
             self.buf().tab_width.max(1)
@@ -2054,7 +2079,7 @@ impl Editor {
         self.buf_mut().group += 1;
 
         for line in first..=last {
-            let text = self.buf().lines[line].clone();
+            let text = self.buf().line_text(line).unwrap_or_default();
             let content = text.trim_start_matches([' ', '\t']);
             let indent = if let Some(close) = content.chars().next().filter(|c| matches!(c, '}' | ')' | ']')) {
                 let open = match close {
@@ -2066,7 +2091,7 @@ impl Editor {
                 let mut depth = 0;
                 let mut matching_indent = None;
                 for prior in (0..line).rev() {
-                    for ch in self.buf().lines[prior].chars().rev() {
+                    for ch in self.buf().line_text(prior).unwrap_or_default().chars().rev() {
                         if ch == close {
                             depth += 1;
                         } else if ch == open {
@@ -2117,10 +2142,10 @@ impl Editor {
     }
 
     fn vim_previous_indent(&self, line: usize, indent_unit: usize, python: bool, tab_width: usize) -> usize {
-        let Some(previous) = (0..line).rev().find(|&i| !self.buf().lines[i].trim().is_empty()) else {
+        let Some(previous) = (0..line).rev().find(|&i| self.buf().line_text(i).is_some_and(|text| !text.trim().is_empty())) else {
             return 0;
         };
-        let text = self.buf().lines[previous].trim_end();
+        let text = self.buf().line_text(previous).unwrap_or_default();
         let indent = self.vim_line_indent_columns(previous, tab_width);
         if text.ends_with(['{', '(', '[']) || (python && text.ends_with(':')) {
             indent + indent_unit
@@ -2131,7 +2156,7 @@ impl Editor {
 
     fn vim_line_indent_columns(&self, line: usize, tab_width: usize) -> usize {
         let mut columns = 0;
-        for ch in self.buf().lines[line].chars() {
+        for ch in self.buf().line_text(line).unwrap_or_default().chars() {
             match ch {
                 ' ' => columns += 1,
                 '\t' => columns += tab_width - columns % tab_width,
@@ -2178,7 +2203,7 @@ impl Editor {
 
     pub fn word_under_cursor(&self) -> Option<String> {
         let b = self.buf();
-        let line = b.lines.get(b.cursor.line)?;
+        let line = b.line_text(b.cursor.line)?;
         let chars: Vec<char> = line.chars().collect();
 
         if b.cursor.col >= chars.len() || !is_word(chars[b.cursor.col]) {
@@ -2268,7 +2293,7 @@ impl Editor {
             let max_l = m.line.max(cur.line);
 
             let start = Pos::new(min_l, 0);
-            let end = if max_l + 1 < b.lines.len() {
+            let end = if max_l + 1 < b.line_count() {
                 Pos::new(max_l + 1, 0)
             } else {
                 Pos::new(max_l, b.line_len(max_l))
@@ -2329,7 +2354,7 @@ impl Editor {
             let max_l = m.line.max(cur.line);
 
             let s = Pos::new(min_l, 0);
-            let e = if max_l + 1 < b.lines.len() {
+            let e = if max_l + 1 < b.line_count() {
                 Pos::new(max_l + 1, 0)
             } else {
                 Pos::new(max_l, b.line_len(max_l))

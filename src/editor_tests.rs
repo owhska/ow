@@ -167,10 +167,7 @@ fn insert_completion_can_choose_another_local_suggestion() {
     let dir = tmpdir("local-completion");
     let mut e = editor_in(&dir);
     e.buf_mut().kind = BufKind::File;
-    e.buf_mut().lines = vec![
-        "project_context_candy project_context_donut".to_string(),
-        String::new(),
-    ];
+    e.buf_mut().set_text("project_context_candy project_context_donut\n\n");
     e.buf_mut().cursor = Pos::new(1, 0);
     keys(&mut e, "project_con");
     keys(&mut e, "TAB");
@@ -190,7 +187,7 @@ fn insert_completion_escape_keeps_preview_and_closes_suggestions() {
     let dir = tmpdir("cancel-completion");
     let mut e = editor_in(&dir);
     e.buf_mut().kind = BufKind::File;
-    e.buf_mut().lines = vec!["contextual_name".to_string(), "con".to_string()];
+    e.buf_mut().set_text("contextual_name\ncon");
     e.buf_mut().cursor = Pos::new(1, 3);
     keys(&mut e, "t");
     assert!(!e.completion.items.is_empty());
@@ -674,6 +671,29 @@ fn git_workflow_through_the_editor() {
     keys(&mut e, "C-x v o -b SPC topic RET");
     assert_eq!(crate::git::branch_name(&repo), "topic");
     std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn large_file_load_completes_asynchronously() {
+    let dir = tmpdir("large-file-load");
+    let path = dir.join("large.txt");
+    let file_size = 8 * 1024 * 1024;
+    std::fs::write(&path, "x".repeat(file_size)).unwrap();
+
+    let mut editor = editor_in(&dir);
+    let index = editor.open_path(&path).unwrap();
+    assert!(editor.bufs[index].read_only);
+    assert_eq!(editor.bufs[index].line_len(0), 0);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while editor.bufs[index].line_len(0) == 0 && Instant::now() < deadline {
+        editor.tick();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    assert_eq!(editor.bufs[index].line_len(0), file_size);
+    assert!(!editor.bufs[index].read_only);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

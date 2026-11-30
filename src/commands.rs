@@ -18,7 +18,7 @@ impl Editor {
     }
     pub fn next_line(&mut self) {
         let b = self.buf_mut();
-        if b.cursor.line + 1 >= b.lines.len() {
+        if b.cursor.line + 1 >= b.line_count() {
             b.cursor = b.end();
             self.say("End of buffer");
             return;
@@ -71,7 +71,7 @@ impl Editor {
     fn scroll_down(&mut self) {
         let page = self.page();
         let b = self.buf_mut();
-        let last = b.lines.len() - 1;
+        let last = b.line_count() - 1;
         if b.cursor.line >= last {
             self.say("End of buffer");
             return;
@@ -107,12 +107,12 @@ impl Editor {
     }
     fn forward_paragraph(&mut self) {
         let b = self.buf_mut();
-        let n = b.lines.len();
+        let n = b.line_count();
         let mut i = b.cursor.line;
-        while i < n && b.lines[i].trim().is_empty() {
+        while i < n && b.line_text(i).is_some_and(|line| line.trim().is_empty()) {
             i += 1;
         }
-        while i < n && !b.lines[i].trim().is_empty() {
+        while i < n && b.line_text(i).is_some_and(|line| !line.trim().is_empty()) {
             i += 1;
         }
         b.cursor = if i >= n { b.end() } else { Pos::new(i, 0) };
@@ -120,10 +120,10 @@ impl Editor {
     fn backward_paragraph(&mut self) {
         let b = self.buf_mut();
         let mut i = b.cursor.line as isize;
-        while i >= 0 && b.lines[i as usize].trim().is_empty() {
+        while i >= 0 && b.line_text(i as usize).is_some_and(|line| line.trim().is_empty()) {
             i -= 1;
         }
-        while i >= 0 && !b.lines[i as usize].trim().is_empty() {
+        while i >= 0 && b.line_text(i as usize).is_some_and(|line| !line.trim().is_empty()) {
             i -= 1;
         }
         b.cursor = Pos::new(i.max(0) as usize, 0);
@@ -159,7 +159,7 @@ impl Editor {
         let python = self.buf().hl.name == "Python";
         let b = self.buf_mut();
         let p = b.cursor;
-        let line: Vec<char> = b.lines[p.line].chars().collect();
+        let line: Vec<char> = b.line_text(p.line).unwrap_or_default().chars().collect();
         let lead: String = line.iter().take_while(|c| **c == ' ' || **c == '\t').take(p.col).collect();
         let before: String = line[..p.col].iter().collect();
         let t = before.trim_end();
@@ -236,7 +236,7 @@ impl Editor {
         let len = b.line_len(p.line);
         let end = if p.col < len {
             Pos::new(p.line, len)
-        } else if p.line + 1 < b.lines.len() {
+        } else if p.line + 1 < b.line_count() {
             Pos::new(p.line + 1, 0)
         } else {
             self.say("End of buffer");
@@ -414,7 +414,7 @@ impl Editor {
     fn ws_around(&self) -> (Pos, Pos) {
         let b = self.buf();
         let p = b.cursor;
-        let chars: Vec<char> = b.lines[p.line].chars().collect();
+        let chars: Vec<char> = b.line_text(p.line).unwrap_or_default().chars().collect();
         let (mut s, mut e) = (p.col, p.col);
         while s > 0 && (chars[s - 1] == ' ' || chars[s - 1] == '\t') {
             s -= 1;
@@ -475,7 +475,7 @@ impl Editor {
         if let Some((l0, l1)) = self.region_lines() {
             let b = self.buf_mut();
             for i in l0..=l1 {
-                if !b.lines[i].is_empty() {
+                if b.line_len(i) > 0 {
                     b.insert(Pos::new(i, 0), &unit);
                 }
             }
@@ -499,10 +499,11 @@ impl Editor {
         let b = self.buf_mut();
         let unit = b.indent_unit;
         for i in l0..=l1 {
-            let n = if b.lines[i].starts_with('\t') {
+            let line = b.line_text(i).unwrap_or_default();
+            let n = if line.starts_with('\t') {
                 1
             } else {
-                b.lines[i].chars().take(unit).take_while(|c| *c == ' ').count()
+                line.chars().take(unit).take_while(|c| *c == ' ').count()
             };
             if n > 0 {
                 b.delete(Pos::new(i, 0), Pos::new(i, n));
@@ -519,15 +520,17 @@ impl Editor {
         let cur = self.buf().cursor.line;
         let (l0, l1) = self.region_lines().unwrap_or((cur, cur));
         let b = self.buf_mut();
-        let idxs: Vec<usize> = (l0..=l1).filter(|&i| !b.lines[i].trim().is_empty()).collect();
+        let idxs: Vec<usize> = (l0..=l1)
+            .filter(|&i| b.line_text(i).is_some_and(|line| !line.trim().is_empty()))
+            .collect();
         if idxs.is_empty() {
             return;
         }
         let tlen = tok.chars().count();
-        if idxs.iter().all(|&i| b.lines[i].trim_start().starts_with(tok)) {
+        if idxs.iter().all(|&i| b.line_text(i).is_some_and(|line| line.trim_start().starts_with(tok))) {
             for &i in &idxs {
                 let ws = b.indent_of(i).chars().count();
-                let after = b.lines[i].chars().nth(ws + tlen);
+                let after = b.line_text(i).and_then(|line| line.chars().nth(ws + tlen));
                 let n = tlen + usize::from(after == Some(' '));
                 b.delete(Pos::new(i, ws), Pos::new(i, ws + n));
             }
@@ -544,8 +547,8 @@ impl Editor {
     fn delete_trailing_ws(&mut self) {
         let b = self.buf_mut();
         let mut n = 0;
-        for i in 0..b.lines.len() {
-            let t = b.lines[i].trim_end().chars().count();
+        for i in 0..b.line_count() {
+            let t = b.line_text(i).unwrap_or_default().trim_end().chars().count();
             let len = b.line_len(i);
             if t < len {
                 b.delete(Pos::new(i, t), Pos::new(i, len));
@@ -654,7 +657,7 @@ impl Editor {
                 if b.modified { '*' } else { ' ' },
                 if b.read_only { '%' } else { ' ' },
                 b.name,
-                b.lines.len(),
+                b.line_count(),
                 b.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
             ));
             meta.push(LineMeta::Buf(b.name.clone()));

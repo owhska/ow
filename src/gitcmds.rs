@@ -191,7 +191,8 @@ impl Editor {
     fn status_restore_line(&mut self) {
         match self.line_file() {
             Some((path, false)) => {
-                let is_new = self.buf().lines.get(self.buf().cursor.line).is_some_and(|l| l.trim_start().starts_with('?'));
+                let is_new = self.buf().line_text(self.buf().cursor.line)
+                    .is_some_and(|line| line.trim_start().starts_with('?'));
                 if is_new {
                     self.say("Untracked file: delete it from a shell");
                 } else {
@@ -288,7 +289,8 @@ impl Editor {
                 let line = b.cursor.line;
                 let name = format!("*blame {}*", b.name);
                 let mut t = String::new();
-                for (i, l) in b.lines.iter().enumerate() {
+                for i in 0..b.line_count() {
+                    let l = b.line_text(i).unwrap_or_default();
                     let lab = labels.get(i).filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| format!("{:<w$}", "Not Committed Yet", w = Self::BLAME_W));
                     t.push_str(&format!("{lab} │ {l}\n"));
                 }

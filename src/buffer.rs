@@ -1,7 +1,8 @@
 //! Text buffer: lines of text, cursor/mark, undo/redo, file I/O.
 use crate::syntax::Highlighter;
 use ratatui::style::Style;
-use std::io;
+use ropey::Rope;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -64,7 +65,9 @@ struct Edit {
 pub struct Buffer {
     pub name: String,
     pub path: Option<PathBuf>,
+    #[cfg(test)]
     pub lines: Vec<String>,
+    text: Rope,
     pub modified: bool,
     pub cursor: Pos,
     pub mark: Option<Pos>,
@@ -124,7 +127,9 @@ impl Buffer {
         Buffer {
             name: name.to_string(),
             path: None,
+            #[cfg(test)]
             lines: vec![String::new()],
+            text: Rope::new(),
             modified: false,
             cursor: Pos::default(),
             mark: None,
@@ -166,20 +171,20 @@ impl Buffer {
     /// Replace whole contents without recording undo (load / special buffers).
     pub fn set_text(&mut self, text: &str) {
         self.crlf = text.contains("\r\n");
-
-        let normalized = if self.crlf {
-            text.replace("\r\n", "\n")
+        let normalized;
+        let content = if self.crlf {
+            normalized = text.replace("\r\n", "\n");
+            normalized.as_str()
         } else {
-            text.to_string()
+            text
         };
+        self.final_nl = content.ends_with('\n') || content.is_empty();
 
-        self.final_nl = normalized.ends_with('\n') || normalized.is_empty();
-
-        let body = normalized.strip_suffix('\n').unwrap_or(&normalized);
-        self.lines = body.split('\n').map(|line| line.to_string()).collect();
-
-        if self.lines.is_empty() {
-            self.lines.push(String::new());
+        let body = content.strip_suffix('\n').unwrap_or(content);
+        self.text = Rope::from_str(body);
+        #[cfg(test)]
+        {
+            self.lines = body.split('\n').map(|line| line.to_string()).collect();
         }
 
         self.undo.clear();
@@ -195,7 +200,8 @@ impl Buffer {
     fn detect_indent(&mut self) {
         let (mut tabs, mut spaces) = (0, 0);
 
-        for line in self.lines.iter().take(500) {
+        for line in 0..self.line_count().min(500) {
+            let line = self.line_text(line).unwrap_or_default();
             match line.chars().next() {
                 Some('\t') => tabs += 1,
                 Some(' ') => {
@@ -211,10 +217,8 @@ impl Buffer {
 
         if !self.use_tabs && spaces > 0 {
             // Guess indent unit from the smallest non-zero indent.
-            let min_indent = self
-                .lines
-                .iter()
-                .take(500)
+            let min_indent = (0..self.line_count().min(500))
+                .filter_map(|line| self.line_text(line))
                 .filter(|line| line.starts_with(' '))
                 .map(|line| line.len() - line.trim_start().len())
                 .filter(|&indent| indent > 0)
@@ -245,9 +249,16 @@ impl Buffer {
     }
 
     pub fn load(path: &Path) -> io::Result<Self> {
-        let bytes = std::fs::read(path)?;
+        let file = std::fs::File::open(path)?;
+        let mapping = if file.metadata()?.len() > 0 {
+            // The mapping is detached before this editor replaces the file.
+            Some(unsafe { memmap2::MmapOptions::new().map(&file)? })
+        } else {
+            None
+        };
+        let bytes = mapping.as_deref().unwrap_or(&[]);
         let binary = bytes.iter().take(8192).any(|&byte| byte == 0);
-        let text = String::from_utf8_lossy(&bytes);
+        let text = String::from_utf8_lossy(bytes);
 
         let name = path
             .file_name()
@@ -260,6 +271,7 @@ impl Buffer {
         let first = text.lines().next().unwrap_or("").to_string();
         buffer.hl = Highlighter::detect(Some(path), &first);
         buffer.set_text(&text);
+        drop(mapping);
         buffer.read_only = binary;
         if let Ok(metadata) = std::fs::metadata(path) {
             buffer.mtime = metadata.modified().ok();
@@ -270,19 +282,37 @@ impl Buffer {
     }
 
     pub fn redetect(&mut self) {
-        let first = self.lines.first().cloned().unwrap_or_default();
+        let first = self.line_text(0).unwrap_or_default();
         self.hl = Highlighter::detect(self.path.as_deref(), &first);
         self.hl.invalidate(0);
     }
 
     pub fn text(&self) -> String {
-        let mut text = self.lines.join("\n");
-
+        let mut text = self.text.to_string();
         if self.final_nl {
             text.push('\n');
         }
-
         text
+    }
+
+    pub fn append_line(&mut self, line: String) {
+        let offset = self.text.len_chars();
+        self.text.insert(offset, &format!("\n{line}"));
+        #[cfg(test)]
+        self.refresh_test_lines();
+    }
+
+    pub fn replace_line(&mut self, index: usize, line: String) {
+        if index >= self.line_count() {
+            return;
+        }
+        let start = self.text.line_to_char(index);
+        let end = start + self.text.line(index).chars().count()
+            - usize::from(self.text.line(index).to_string().ends_with('\n'));
+        self.text.remove(start..end);
+        self.text.insert(start, &line);
+        #[cfg(test)]
+        self.refresh_test_lines();
     }
 
     pub fn save(&mut self, path: Option<&Path>) -> io::Result<()> {
@@ -291,21 +321,21 @@ impl Buffer {
             .or_else(|| self.path.clone())
             .ok_or_else(|| io::Error::other("no file name"))?;
 
-        let mut text = self.text();
-
-        if self.lines.len() > 1 || !self.lines[0].is_empty() {
-            if !self.final_nl {
-                // mg always terminates files with a newline.
-                text.push('\n');
-                self.final_nl = true;
+        let add_final_nl = !self.final_nl && (self.line_count() > 1 || self.line_len(0) > 0);
+        let mut file = std::fs::File::create(&target)?;
+        for chunk in self.text.chunks() {
+            if self.crlf {
+                file.write_all(chunk.replace('\n', "\r\n").as_bytes())?;
+            } else {
+                file.write_all(chunk.as_bytes())?;
             }
         }
-
-        if self.crlf {
-            text = text.replace('\n', "\r\n");
+        if self.final_nl || add_final_nl {
+            file.write_all(if self.crlf { b"\r\n" } else { b"\n" })?;
         }
-
-        std::fs::write(&target, text)?;
+        if add_final_nl {
+            self.final_nl = true;
+        }
 
         if let Ok(metadata) = std::fs::metadata(&target) {
             self.mtime = metadata.modified().ok();
@@ -328,33 +358,56 @@ impl Buffer {
     }
 
     // ------------------------------------------------------------ queries
+    pub fn line_count(&self) -> usize {
+        self.text.len_lines()
+    }
+
+    pub fn char_count(&self) -> usize {
+        self.text.len_chars()
+    }
+
+    pub fn line_text(&self, line: usize) -> Option<String> {
+        if line >= self.line_count() {
+            return None;
+        }
+        let text = self.text.line(line).to_string();
+        Some(text.strip_suffix('\n').unwrap_or(&text).to_string())
+    }
+
     pub fn line_len(&self, line: usize) -> usize {
-        self.lines
-            .get(line)
-            .map(|text| text.chars().count())
-            .unwrap_or(0)
+        if line >= self.line_count() {
+            return 0;
+        }
+        let slice = self.text.line(line);
+        slice.chars().count() - usize::from(slice.chars().last() == Some('\n'))
     }
 
     pub fn clamp(&self, pos: Pos) -> Pos {
-        let last_line = self.lines.len().saturating_sub(1);
+        let last_line = self.line_count().saturating_sub(1);
         let line = pos.line.min(last_line);
 
         Pos::new(line, pos.col.min(self.line_len(line)))
     }
 
     pub fn end(&self) -> Pos {
-        let last_line = self.lines.len().saturating_sub(1);
+        let last_line = self.line_count().saturating_sub(1);
         Pos::new(last_line, self.line_len(last_line))
     }
 
     pub fn char_at(&self, pos: Pos) -> Option<char> {
-        self.lines.get(pos.line)?.chars().nth(pos.col)
+        if pos.col >= self.line_len(pos.line) {
+            return None;
+        }
+        if pos.col >= self.line_len(pos.line) {
+            return None;
+        }
+        self.text.line(pos.line).chars().nth(pos.col)
     }
 
     pub fn next_pos(&self, pos: Pos) -> Option<Pos> {
         if pos.col < self.line_len(pos.line) {
             Some(Pos::new(pos.line, pos.col + 1))
-        } else if pos.line + 1 < self.lines.len() {
+        } else if pos.line + 1 < self.line_count() {
             Some(Pos::new(pos.line + 1, 0))
         } else {
             None
@@ -427,30 +480,18 @@ impl Buffer {
         let (a, b) = (self.clamp(a), self.clamp(b));
 
         if a.line == b.line {
-            let line = &self.lines[a.line];
-            return line[byte_of(line, a.col)..byte_of(line, b.col)].to_string();
+            let start = self.text.line_to_char(a.line) + a.col;
+            let end = self.text.line_to_char(b.line) + b.col;
+            return self.text.slice(start..end).to_string();
         }
 
-        let mut text = String::new();
-
-        let first = &self.lines[a.line];
-        text.push_str(&first[byte_of(first, a.col)..]);
-
-        for line in a.line + 1..b.line {
-            text.push('\n');
-            text.push_str(&self.lines[line]);
-        }
-
-        text.push('\n');
-
-        let last = &self.lines[b.line];
-        text.push_str(&last[..byte_of(last, b.col)]);
-
-        text
+        let start = self.text.line_to_char(a.line) + a.col;
+        let end = self.text.line_to_char(b.line) + b.col;
+        self.text.slice(start..end).to_string()
     }
 
     pub fn indent_of(&self, line: usize) -> String {
-        self.lines[line]
+        self.line_text(line).unwrap_or_default()
             .chars()
             .take_while(|c| *c == ' ' || *c == '\t')
             .collect()
@@ -458,29 +499,25 @@ impl Buffer {
 
     // ------------------------------------------------------------ editing
     fn raw_replace(&mut self, start: Pos, end: Pos, text: &str) -> Pos {
-        let head = {
-            let line = &self.lines[start.line];
-            line[..byte_of(line, start.col)].to_string()
-        };
-
-        let tail = {
-            let line = &self.lines[end.line];
-            line[byte_of(line, end.col)..].to_string()
-        };
-
-        let mut new = String::with_capacity(head.len() + text.len() + tail.len());
-        new.push_str(&head);
-        new.push_str(text);
-        new.push_str(&tail);
-
-        let new_lines: Vec<String> = new.split('\n').map(|line| line.to_string()).collect();
-
-        self.lines.splice(start.line..=end.line, new_lines);
+        let start_char = self.text.line_to_char(start.line) + start.col;
+        let end_char = self.text.line_to_char(end.line) + end.col;
+        self.text.remove(start_char..end_char);
+        self.text.insert(start_char, text);
+        #[cfg(test)]
+        self.refresh_test_lines();
         self.version += 1;
         self.modified = true;
         self.hl.invalidate(start.line);
 
         end_after(start, text)
+    }
+
+    #[cfg(test)]
+    fn refresh_test_lines(&mut self) {
+        self.lines = self.text.lines().map(|line| {
+            let text = line.to_string();
+            text.strip_suffix('\n').unwrap_or(&text).to_string()
+        }).collect();
     }
 
     /// The single primitive all edits go through. Returns the end of the
@@ -651,7 +688,7 @@ impl Buffer {
         from: usize,
         backward_before: Option<usize>,
     ) -> Option<usize> {
-        let chars: Vec<char> = self.lines[line]
+        let chars: Vec<char> = self.line_text(line)?
             .chars()
             .map(|c| Self::fold(c, case_sensitive))
             .collect();
@@ -678,7 +715,7 @@ impl Buffer {
             .map(|c| Self::fold(c, case_sensitive))
             .collect();
 
-        let line_count = self.lines.len();
+        let line_count = self.line_count();
         let from = self.clamp(from);
 
         for offset in 0..=line_count {
@@ -712,7 +749,7 @@ impl Buffer {
             .map(|c| Self::fold(c, case_sensitive))
             .collect();
 
-        let line_count = self.lines.len();
+        let line_count = self.line_count();
         let from = self.clamp(from);
 
         for offset in 0..=line_count {
@@ -747,7 +784,11 @@ impl Buffer {
 
     // ------------------------------------------------------------ styling
     pub fn line_styles(&mut self, line: usize) -> Option<Arc<[Style]>> {
-        self.hl.line_styles(&self.lines, line)
+        let text = &self.text;
+        self.hl.line_styles_with(self.line_count(), line, |index| {
+            let line = text.line(index).to_string();
+            Some(line.strip_suffix('\n').unwrap_or(&line).to_string())
+        })
     }
 
     pub fn set_special(&mut self, text: &str, meta: Vec<LineMeta>) {
@@ -906,5 +947,22 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn loaded_file_edit_and_save() {
+        let path = std::env::temp_dir().join(format!(
+            "ow-mapped-buffer-{}-{}.txt",
+            std::process::id(),
+            SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::write(&path, "hello\nworld\n").unwrap();
+
+        let mut buffer = Buffer::load(&path).unwrap();
+        buffer.insert(Pos::new(1, 5), "!");
+        buffer.save(None).unwrap();
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello\nworld!\n");
+        std::fs::remove_file(path).unwrap();
     }
 }

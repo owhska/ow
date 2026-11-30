@@ -1035,8 +1035,17 @@ impl Highlighter {
     /// a short distance before it instead of from line 0, trading perfect
     /// accuracy for responsiveness.
     pub fn line_styles(&mut self, lines: &[String], idx: usize) -> Option<Arc<[Style]>> {
-        let line = lines.get(idx)?;
-        if lines.len() > MAX_LINES || line.len() > MAX_LINE {
+        self.line_styles_with(lines.len(), idx, |line| lines.get(line).cloned())
+    }
+
+    pub fn line_styles_with(
+        &mut self,
+        line_count: usize,
+        idx: usize,
+        mut get_line: impl FnMut(usize) -> Option<String>,
+    ) -> Option<Arc<[Style]>> {
+        let line = get_line(idx)?;
+        if line_count > MAX_LINES || line.len() > MAX_LINE {
             return None;
         }
         if let Some(styles) = self.style_cache.get(&idx) {
@@ -1057,11 +1066,12 @@ impl Highlighter {
                 while *base + states.len() <= idx {
                     let k = states.len() - 1;
                     let mut st = states[k].clone();
-                    run_syntect(&mut st, hl, &lines[*base + k]);
+                    let context = get_line(*base + k)?;
+                    run_syntect(&mut st, hl, &context);
                     states.push(st);
                 }
                 let mut st = states[idx - *base].clone();
-                run_syntect(&mut st, hl, line)
+                run_syntect(&mut st, hl, &line)
             }
             Engine::Extra { lang, states, base } => {
                 if states.is_empty() || idx < *base {
@@ -1074,16 +1084,17 @@ impl Highlighter {
                 }
                 while *base + states.len() <= idx {
                     let k = states.len() - 1;
-                    let (_, ns) = tokenize(lang, &lines[*base + k], states[k]);
+                    let context = get_line(*base + k)?;
+                    let (_, ns) = tokenize(lang, &context, states[k]);
                     states.push(ns);
                 }
-                let (toks, _) = tokenize(lang, line, states[idx - *base]);
+                let (toks, _) = tokenize(lang, &line, states[idx - *base]);
                 toks.into_iter().map(tok_style).collect()
             }
         };
 
         if is_basic_theme() {
-            bold_basic_brackets(line, &mut styles);
+            bold_basic_brackets(&line, &mut styles);
         }
 
         if styles.len() <= MAX_CACHED_STYLE_CHARS {

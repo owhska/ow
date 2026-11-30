@@ -340,8 +340,9 @@ fn render_window(
         0
     };
 
+    let line_count = buffer.line_count();
     let line_number_width = if line_numbers {
-        buffer.lines.len().to_string().len() + 1
+        line_count.to_string().len() + 1
     } else {
         0
     };
@@ -352,7 +353,7 @@ fn render_window(
     let top = if is_active {
         buffer.top
     } else {
-        window.top.min(buffer.lines.len().saturating_sub(1))
+        window.top.min(line_count.saturating_sub(1))
     };
 
     let left = if is_active {
@@ -378,7 +379,6 @@ fn render_window(
     } else {
         None
     };
-    let line_count = buffer.lines.len();
     let (tab_width, kind) = (buffer.tab_width, buffer.kind);
 
     let mut visual_row = 0;
@@ -389,10 +389,10 @@ fn render_window(
 
         let styles = match kind {
             BufKind::File | BufKind::GitDiff => buffer.line_styles(line_index),
-            kind => special_styles(kind, &buffer.lines[line_index], buffer.meta.get(line_index))
+            kind => special_styles(kind, &buffer.line_text(line_index).unwrap_or_default(), buffer.meta.get(line_index))
                 .map(Arc::from),
         };
-        let line = &buffer.lines[line_index];
+        let line = buffer.line_text(line_index).unwrap_or_default();
 
         let mut overlays: Vec<(usize, usize, Style)> = Vec::new();
         let line_length = line.chars().count();
@@ -640,16 +640,16 @@ fn render_window(
         "--"
     };
 
-    let percentage = if buffer.lines.len() <= text_height {
+    let percentage = if line_count <= text_height {
         "All".to_string()
     } else if top == 0 {
         "Top".to_string()
-    } else if top + text_height >= buffer.lines.len() {
+    } else if top + text_height >= line_count {
         "Bot".to_string()
     } else {
         format!(
             "{}%",
-            top * 100 / (buffer.lines.len() - text_height).max(1)
+            top * 100 / (line_count - text_height).max(1)
         )
     };
 
@@ -675,7 +675,7 @@ fn render_window(
         " {mode_badge}{flag}  {}  {language}L{}/{} C{}  {percentage}",
         buffer.name,
         cursor.line + 1,
-        buffer.lines.len(),
+        line_count,
         cursor.col + 1,
     );
 
@@ -745,7 +745,7 @@ fn render_window(
 
     if is_active && !editor.wrap && cursor_position.is_none() {
         let display_column = display_col(
-            &buffer.lines[cursor.line],
+            &buffer.line_text(cursor.line).unwrap_or_default(),
             cursor.col,
             buffer.tab_width,
         );

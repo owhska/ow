@@ -46,6 +46,14 @@ enum RunEvent {
     Finished(Result<ExitStatus, String>, bool),
 }
 
+const ASYNC_FILE_LOAD_THRESHOLD: u64 = 8 * 1024 * 1024;
+
+struct PendingLoad {
+    buffer_index: usize,
+    path: PathBuf,
+    receiver: Receiver<Result<Buffer, String>>,
+}
+
 #[derive(Clone, Copy)]
 enum GitOperation {
     Pull,
@@ -693,6 +701,7 @@ pub struct Editor {
     pub command_history: Vec<String>,
     pub run_command: String,
     run_rx: Option<Receiver<RunEvent>>,
+    pending_loads: Vec<PendingLoad>,
     git_op_rx: Option<Receiver<Result<String, String>>>,
     git_op_kind: Option<GitOperation>,
     git_op_started: Option<Instant>,
@@ -809,6 +818,7 @@ impl Editor {
             command_history: Vec::new(),
             run_command: String::new(),
             run_rx: None,
+            pending_loads: Vec::new(),
             git_op_rx: None,
             git_op_kind: None,
             git_op_started: None,
@@ -899,21 +909,56 @@ impl Editor {
         let b = if path.is_dir() {
             return Err("is a directory".into());
         } else if path.exists() {
-            Buffer::load(path).map_err(|e| format!("{}: {e}", path.display()))?
+            let metadata = std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+            let file_size = metadata.len();
+            if file_size >= ASYNC_FILE_LOAD_THRESHOLD {
+                let name = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+                let mut placeholder = Buffer::new(&name);
+                placeholder.path = Some(path.to_path_buf());
+                placeholder.file_size = Some(file_size);
+                placeholder.mtime = metadata.modified().ok();
+                placeholder.redetect();
+                placeholder.read_only = true;
+                let load_path = path.to_path_buf();
+                let (sender, receiver) = mpsc::channel();
+                std::thread::Builder::new()
+                    .name("ow-file-loader".into())
+                    .spawn(move || {
+                        let result = Buffer::load(&load_path).map_err(|error| error.to_string());
+                        let _ = sender.send(result);
+                    })
+                    .map_err(|error| format!("Could not start loading {}: {error}", path.display()))?;
+                let index = self.add_buffer(placeholder, path);
+                self.pending_loads.push(PendingLoad {
+                    buffer_index: index,
+                    path: path.to_path_buf(),
+                    receiver,
+                });
+                self.say(format!("Loading {}…", path.display()));
+                return Ok(index);
+            } else {
+                Buffer::load(path).map_err(|e| format!("{}: {e}", path.display()))?
+            }
         } else {
             let mut b = Buffer::new(&path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
             b.path = Some(path.to_path_buf());
             b.redetect();
             b
         };
+        Ok(self.add_buffer(b, path))
+    }
+
+    fn add_buffer(&mut self, b: Buffer, path: &Path) -> usize {
         // drop an untouched *scratch* when the first real file is opened
-        if self.bufs.len() == 1 && self.bufs[0].name == "*scratch*" && !self.bufs[0].modified && self.bufs[0].lines == vec![String::new()] {
+        if self.bufs.len() == 1 && self.bufs[0].name == "*scratch*" && !self.bufs[0].modified
+            && self.bufs[0].line_count() == 1 && self.bufs[0].line_len(0) == 0
+        {
             self.bufs.clear();
             self.cur = 0;
         }
         self.bufs.push(b);
         self.remember_recent(path);
-        Ok(self.bufs.len() - 1)
+        self.bufs.len() - 1
     }
 
     fn remember_recent(&mut self, path: &Path) {
@@ -1178,6 +1223,7 @@ impl Editor {
     pub fn kill_buffer_idx(&mut self, idx: usize) {
         self.search_highlight = None;
         if self.bufs.len() == 1 {
+            self.pending_loads.retain(|load| load.buffer_index != idx);
             self.bufs[0] = Buffer::new("*scratch*");
             self.cur = 0;
             for w in &mut self.windows {
@@ -1189,6 +1235,16 @@ impl Editor {
             return;
         }
         self.bufs.remove(idx);
+        self.pending_loads.retain_mut(|load| {
+            if load.buffer_index == idx {
+                false
+            } else {
+                if load.buffer_index > idx {
+                    load.buffer_index -= 1;
+                }
+                true
+            }
+        });
         let target = match self.prev_cur {
             Some(p) if p != idx => Some(if p > idx { p - 1 } else { p }),
             _ => None,
@@ -1552,7 +1608,7 @@ impl Editor {
             let selected_line = select
                 .and_then(|wanted| buffer.meta.iter().position(|item| matches!(item, LineMeta::Path(path) if path.as_path() == wanted)))
                 .unwrap_or(1);
-            buffer.cursor = Pos::new(selected_line.min(buffer.lines.len().saturating_sub(1)), 2);
+            buffer.cursor = Pos::new(selected_line.min(buffer.line_count().saturating_sub(1)), 2);
             buffer.top = buffer.cursor.line.saturating_sub(visible_height);
         }
         if let Some(err) = entry_error {
@@ -1881,7 +1937,7 @@ impl Editor {
             let b = self.buf_mut();
             let res = b.save(path.as_deref());
             match res {
-                Ok(()) => (Ok(b.lines.len()), b.path.clone()),
+                Ok(()) => (Ok(b.line_count()), b.path.clone()),
                 Err(e) => (Err(e.to_string()), None),
             }
         };
@@ -1939,7 +1995,7 @@ impl Editor {
     pub fn gutter(&self) -> (usize, usize) {
         let b = self.buf();
         let marks = if b.kind == BufKind::File && b.git_tracked { 1 } else { 0 };
-        let ln = if self.line_numbers { b.lines.len().to_string().len() + 1 } else { 0 };
+        let ln = if self.line_numbers { b.line_count().to_string().len() + 1 } else { 0 };
         (marks, ln)
     }
 
@@ -1955,22 +2011,25 @@ impl Editor {
                 b.left = 0;
             }
 
-            let top_segment = wrap_segments(&b.lines[b.top], b.tab_width, avail)
+            let top_text = b.line_text(b.top).unwrap_or_default();
+            let top_segment = wrap_segments(&top_text, b.tab_width, avail)
                 .iter()
                 .position(|(start, _)| *start == b.left)
                 .unwrap_or(0);
             let mut cursor_row = if l == b.top {
                 0
             } else {
-                wrap_segments(&b.lines[b.top], b.tab_width, avail)
+                wrap_segments(&top_text, b.tab_width, avail)
                     .len()
                     .saturating_sub(top_segment)
             };
             for line in b.top + 1..l {
-                cursor_row += wrap_segments(&b.lines[line], b.tab_width, avail).len();
+                let line_text = b.line_text(line).unwrap_or_default();
+                cursor_row += wrap_segments(&line_text, b.tab_width, avail).len();
             }
-            let cursor_segments = wrap_segments(&b.lines[l], b.tab_width, avail);
-            let display_column = display_col(&b.lines[l], b.cursor.col, b.tab_width);
+            let cursor_text = b.line_text(l).unwrap_or_default();
+            let cursor_segments = wrap_segments(&cursor_text, b.tab_width, avail);
+            let display_column = display_col(&cursor_text, b.cursor.col, b.tab_width);
             let cursor_segment = cursor_segments
                 .iter()
                 .position(|(start, end)| display_column >= *start && display_column < *end)
@@ -1993,7 +2052,7 @@ impl Editor {
                     b.left = cursor_segments[cursor_segment + 1 - h].0;
                 }
             }
-            b.top = b.top.min(b.lines.len() - 1);
+            b.top = b.top.min(b.line_count() - 1);
             return;
         }
 
@@ -2002,8 +2061,9 @@ impl Editor {
         } else if l >= b.top + h {
             b.top = if l + 1 - (b.top + h) == 1 { l + 1 - h } else { l.saturating_sub(h / 2) };
         }
-        b.top = b.top.min(b.lines.len() - 1);
-        let d = display_col(&b.lines[l], b.cursor.col, b.tab_width);
+        b.top = b.top.min(b.line_count() - 1);
+        let line_text = b.line_text(l).unwrap_or_default();
+        let d = display_col(&line_text, b.cursor.col, b.tab_width);
         if d < b.left || d >= b.left + avail {
             b.left = d.saturating_sub(avail / 2);
             if d < avail.saturating_sub(1) {
@@ -2065,7 +2125,7 @@ impl Editor {
                 return;
             }
             let Some(p) = b.path.clone() else { return };
-            (p, b.text(), b.lines.len(), b.version)
+            (p, b.text(), b.line_count(), b.version)
         };
         let marks = self.repo_here().and_then(|r| {
             let rel = git::rel_path(&r, &path)?;
@@ -2110,9 +2170,9 @@ impl Editor {
             return;
         };
         let buffer = &mut self.bufs[index];
-        buffer.lines.push(line);
+        buffer.append_line(line);
         buffer.meta.push(meta);
-        let cursor = Pos::new(buffer.lines.len().saturating_sub(1), 0);
+        let cursor = Pos::new(buffer.line_count().saturating_sub(1), 0);
         buffer.cursor = cursor;
         for window in self.windows.iter_mut().filter(|window| window.buf_idx == index) {
             window.cursor = cursor;
@@ -2141,8 +2201,11 @@ impl Editor {
         let Some(index) = self.bufs.iter().position(|buffer| buffer.kind == BufKind::Run) else {
             return false;
         };
-        if let Some(line) = self.bufs[index].lines.get_mut(2) {
-            *line = format!("Command running... ({:.1}s)", elapsed_tenths as f64 / 10.0);
+        if self.bufs[index].line_count() > 2 {
+            self.bufs[index].replace_line(
+                2,
+                format!("Command running... ({:.1}s)", elapsed_tenths as f64 / 10.0),
+            );
             true
         } else {
             false
@@ -2152,6 +2215,7 @@ impl Editor {
     /// Idle work. Returns true when the screen needs a redraw.
     pub fn tick(&mut self) -> bool {
         let mut redraw = self.poll_run();
+        redraw |= self.poll_file_loads();
         redraw |= self.poll_git_operation();
         redraw |= self.update_git_operation_status();
         redraw |= self.update_run_elapsed();
@@ -2198,6 +2262,45 @@ impl Editor {
                 }
                 redraw = true;
             }
+        }
+        redraw
+    }
+
+    fn poll_file_loads(&mut self) -> bool {
+        let mut redraw = false;
+        let mut pending = Vec::new();
+        let mut completed = Vec::new();
+        for load in self.pending_loads.drain(..) {
+            match load.receiver.try_recv() {
+                Ok(result) => completed.push((load.buffer_index, load.path, result)),
+                Err(TryRecvError::Empty) => pending.push(load),
+                Err(TryRecvError::Disconnected) => completed.push((
+                    load.buffer_index,
+                    load.path,
+                    Err("file loader stopped unexpectedly".to_string()),
+                )),
+            }
+        }
+        self.pending_loads = pending;
+        for (index, path, result) in completed {
+            let Some(buffer) = self.bufs.get_mut(index) else {
+                continue;
+            };
+            match result {
+                Ok(loaded) => {
+                    *buffer = loaded;
+                    if self.cur == index {
+                        self.say(format!("Loaded {}", path.display()));
+                    }
+                }
+                Err(error) => {
+                    buffer.read_only = false;
+                    if self.cur == index {
+                        self.say(format!("Could not load {}: {error}", path.display()));
+                    }
+                }
+            }
+            redraw = true;
         }
         redraw
     }
@@ -2330,7 +2433,7 @@ impl Editor {
             return;
         }
         let cursor = buffer.cursor;
-        let Some(line) = buffer.lines.get(cursor.line) else {
+        let Some(line) = buffer.line_text(cursor.line) else {
             self.completion.clear();
             return;
         };
@@ -2382,11 +2485,14 @@ impl Editor {
                 0
             };
             let to = if index == self.cur {
-                (cursor.line + 501).min(candidate_buffer.lines.len())
+                (cursor.line + 501).min(candidate_buffer.line_count())
             } else {
-                candidate_buffer.lines.len().min(2_000)
+                candidate_buffer.line_count().min(2_000)
             };
-            let text = candidate_buffer.lines[from..to].join("\n");
+            let text = (from..to)
+                .filter_map(|line| candidate_buffer.line_text(line))
+                .collect::<Vec<_>>()
+                .join("\n");
             let mut found = HashMap::<String, usize>::new();
             collect_completion_words(&text, &mut found);
             for (word, count) in found {
@@ -2769,7 +2875,7 @@ impl Editor {
                 }
             } else if let Some(window) = self.windows.iter_mut().find(|window| window.id == target_win_id) {
                 let Some(buffer) = self.bufs.get(window.buf_idx) else { return };
-                let max_top = buffer.lines.len().saturating_sub((rect.height as usize).saturating_sub(1));
+                let max_top = buffer.line_count().saturating_sub((rect.height as usize).saturating_sub(1));
                 window.top = if ev.kind == MouseEventKind::ScrollUp {
                     window.top.saturating_sub(3)
                 } else {
@@ -2851,14 +2957,14 @@ impl Editor {
                 if click_rel_y < text_h {
                     let b = self.buf();
                     let top = b.top;
-                    let target_line = (top + click_rel_y).min(b.lines.len().saturating_sub(1));
+                    let target_line = (top + click_rel_y).min(b.line_count().saturating_sub(1));
                     let gm = if b.kind == BufKind::File && b.git_tracked { 1 } else { 0 };
-                    let gl = if self.line_numbers { b.lines.len().to_string().len() + 1 } else { 0 };
+                    let gl = if self.line_numbers { b.line_count().to_string().len() + 1 } else { 0 };
                     let gutter = (gm + gl) as u16;
                     let text_rel_x = ev.column.saturating_sub(rect.x + gutter) as usize;
                     let target_d = b.left + text_rel_x;
-                    let line_str = b.lines.get(target_line).map(|s| s.as_str()).unwrap_or("");
-                    let target_col = col_from_display(line_str, target_d, b.tab_width);
+                    let line_str = b.line_text(target_line).unwrap_or_default();
+                    let target_col = col_from_display(&line_str, target_d, b.tab_width);
                     let new_pos = Pos::new(target_line, target_col);
 
                     if self.vim_mode == VimMode::Visual || self.vim_mode == VimMode::VisualLine || self.vim_mode == VimMode::VisualBlock {
@@ -2876,14 +2982,14 @@ impl Editor {
                 if click_rel_y < text_h {
                     let b = self.buf();
                     let top = b.top;
-                    let target_line = (top + click_rel_y).min(b.lines.len().saturating_sub(1));
+                    let target_line = (top + click_rel_y).min(b.line_count().saturating_sub(1));
                     let gm = if b.kind == BufKind::File && b.git_tracked { 1 } else { 0 };
-                    let gl = if self.line_numbers { b.lines.len().to_string().len() + 1 } else { 0 };
+                    let gl = if self.line_numbers { b.line_count().to_string().len() + 1 } else { 0 };
                     let gutter = (gm + gl) as u16;
                     let text_rel_x = ev.column.saturating_sub(rect.x + gutter) as usize;
                     let target_d = b.left + text_rel_x;
-                    let line_str = b.lines.get(target_line).map(|s| s.as_str()).unwrap_or("");
-                    let target_col = col_from_display(line_str, target_d, b.tab_width);
+                    let line_str = b.line_text(target_line).unwrap_or_default();
+                    let target_col = col_from_display(&line_str, target_d, b.tab_width);
                     let new_pos = Pos::new(target_line, target_col);
 
                     if self.vim_mode == VimMode::Normal {
@@ -3673,10 +3779,14 @@ impl Editor {
 
     fn diff_hunk_jump(&mut self, down: bool) {
         let b = self.buf_mut();
-        let n = b.lines.len();
+        let n = b.line_count();
         let is_h = |l: &str| l.starts_with("@@") || l.starts_with("diff --git");
         let cur = b.cursor.line;
-        let found = if down { (cur + 1..n).find(|&i| is_h(&b.lines[i])) } else { (0..cur).rev().find(|&i| is_h(&b.lines[i])) };
+        let found = if down {
+            (cur + 1..n).find(|&i| b.line_text(i).is_some_and(|line| is_h(&line)))
+        } else {
+            (0..cur).rev().find(|&i| b.line_text(i).is_some_and(|line| is_h(&line)))
+        };
         if let Some(i) = found {
             b.cursor = Pos::new(i, 0);
         }
