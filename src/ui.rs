@@ -316,8 +316,26 @@ fn render_window(
         return;
     }
     if editor.bufs[window.buf_idx].kind == BufKind::Image {
+        let text_height = rect.height.saturating_sub(1);
+        let img_rect = Rect {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: text_height,
+        };
         let image_widget = ImageWidget::new(&editor.bufs[window.buf_idx]);
-        image_widget.render(rect, frame_buffer);
+        image_widget.render(img_rect, frame_buffer);
+
+        let buffer = &editor.bufs[window.buf_idx];
+        let mode_line_y = rect.y + rect.height.saturating_sub(1);
+        let mode_style = status_line_style(is_active);
+        frame_buffer.set_string(rect.x, mode_line_y, " ".repeat(rect.width as usize), mode_style);
+        let info = if let Some(img) = &buffer.image_data {
+            format!(" {} ({}x{}) [Image]", buffer.name, img.width(), img.height())
+        } else {
+            format!(" {} [Image]", buffer.name)
+        };
+        frame_buffer.set_string(rect.x, mode_line_y, info, mode_style);
         return;
     }
     if editor.bufs[window.buf_idx].kind == BufKind::Terminal {
