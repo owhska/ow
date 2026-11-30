@@ -1476,7 +1476,8 @@ mod tests {
             assert_eq!(frame[(1, 3)].style().fg, Some(color));
         }
         if is_basic_theme() {
-            assert_eq!(git_diff_added_color(), Some(Color::Green));
+            assert_eq!(git_diff_added_color(), Some(git_staged_color()));
+            assert_ne!(git_staged_color(), Color::Green);
             assert_eq!(git_diff_removed_color(), Some(Color::Red));
             assert_eq!(git_diff_hunk_color(), Some(Color::DarkGray));
         }
@@ -1506,7 +1507,7 @@ mod tests {
         if is_basic_theme() {
             assert_eq!(staged[5].fg, Some(Color::Black));
             assert_eq!(unstaged[5].fg, Some(Color::Black));
-            assert_eq!(git_staged_color(), Color::Green);
+            assert_ne!(git_staged_color(), Color::Green);
             assert_eq!(git_unstaged_color(), Color::Red);
             assert_eq!(git_untracked_color(), Color::Red);
         }

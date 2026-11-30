@@ -238,7 +238,7 @@ pub mod palette {
 
     pub fn git_staged_color() -> Color {
         if super::is_basic_theme() {
-            Color::Green
+            basic_git_green()
         } else {
             c(INFO)
         }
@@ -254,10 +254,14 @@ pub mod palette {
 
     pub fn git_diff_added_color() -> Option<Color> {
         if super::is_basic_theme() {
-            Some(Color::Green)
+            Some(basic_git_green())
         } else {
             None
         }
+    }
+
+    fn basic_git_green() -> Color {
+        super::rgb(0, 100, 0)
     }
 
     pub fn git_diff_removed_color() -> Option<Color> {
