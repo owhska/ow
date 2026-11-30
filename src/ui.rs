@@ -330,8 +330,20 @@ fn render_window(
         let mode_line_y = rect.y + rect.height.saturating_sub(1);
         let mode_style = status_line_style(is_active);
         frame_buffer.set_string(rect.x, mode_line_y, " ".repeat(rect.width as usize), mode_style);
+        let mode_name = match buffer.image_render_mode {
+            ImageRenderMode::Auto => format!("Auto:{}", image_widget.active_protocol_name()),
+            ImageRenderMode::Graphic => "Graphic".to_string(),
+            ImageRenderMode::Quadrants => "Quadrants".to_string(),
+        };
         let info = if let Some(img) = &buffer.image_data {
-            format!(" {} ({}x{}) [Image]", buffer.name, img.width(), img.height())
+            format!(
+                " {} ({}x{}) | Zoom: {:.0}% | [+/-: zoom, hjkl: pan, f: fit, t: mode] [{}]",
+                buffer.name,
+                img.width(),
+                img.height(),
+                buffer.image_zoom * 100.0,
+                mode_name,
+            )
         } else {
             format!(" {} [Image]", buffer.name)
         };

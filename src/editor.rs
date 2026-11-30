@@ -1204,10 +1204,11 @@ impl Editor {
         match self.open_path(&p) {
             Ok(i) => {
                 let ro = self.bufs[i].read_only;
+                let is_image = self.bufs[i].kind == BufKind::Image;
                 self.switch_to(i);
                 if !existed {
                     self.say("(New file)");
-                } else if ro {
+                } else if !is_image && ro {
                     self.say("Binary file: opened read-only");
                 }
             }
@@ -3716,9 +3717,85 @@ impl Editor {
 
     // ------------------------------------------------- special buffers
     fn special_key(&mut self, key: &str) -> bool {
+        if !self.vim_pending.is_empty() {
+            return false;
+        }
         let kind = self.buf().kind;
         if kind == BufKind::File {
             return false;
+        }
+        if kind == BufKind::Image {
+            match key {
+                "q" => {
+                    let i = self.cur;
+                    self.kill_buffer_idx(i);
+                    return true;
+                }
+                "+" | "=" | "z" | "i" => {
+                    let b = self.buf_mut();
+                    b.image_zoom = (b.image_zoom * 1.25).min(20.0);
+                    return true;
+                }
+                "-" | "_" | "Z" | "o" => {
+                    let b = self.buf_mut();
+                    b.image_zoom = (b.image_zoom / 1.25).max(1.0);
+                    if (b.image_zoom - 1.0).abs() < 0.05 {
+                        b.image_zoom = 1.0;
+                        b.image_pan_x = 0;
+                        b.image_pan_y = 0;
+                    }
+                    return true;
+                }
+                "0" | "f" => {
+                    let b = self.buf_mut();
+                    b.image_zoom = 1.0;
+                    b.image_pan_x = 0;
+                    b.image_pan_y = 0;
+                    return true;
+                }
+                "h" | "<left>" => {
+                    let b = self.buf_mut();
+                    if let Some(img) = &b.image_data {
+                        let step = ((img.width() as f32 * 0.06) / b.image_zoom).max(4.0) as i32;
+                        b.image_pan_x = b.image_pan_x.saturating_sub(step);
+                    }
+                    return true;
+                }
+                "l" | "<right>" => {
+                    let b = self.buf_mut();
+                    if let Some(img) = &b.image_data {
+                        let step = ((img.width() as f32 * 0.06) / b.image_zoom).max(4.0) as i32;
+                        b.image_pan_x = b.image_pan_x.saturating_add(step);
+                    }
+                    return true;
+                }
+                "k" | "<up>" => {
+                    let b = self.buf_mut();
+                    if let Some(img) = &b.image_data {
+                        let step = ((img.height() as f32 * 0.06) / b.image_zoom).max(4.0) as i32;
+                        b.image_pan_y = b.image_pan_y.saturating_sub(step);
+                    }
+                    return true;
+                }
+                "j" | "<down>" => {
+                    let b = self.buf_mut();
+                    if let Some(img) = &b.image_data {
+                        let step = ((img.height() as f32 * 0.06) / b.image_zoom).max(4.0) as i32;
+                        b.image_pan_y = b.image_pan_y.saturating_add(step);
+                    }
+                    return true;
+                }
+                "t" | "m" => {
+                    let b = self.buf_mut();
+                    b.image_render_mode = match b.image_render_mode {
+                        ImageRenderMode::Auto => ImageRenderMode::Graphic,
+                        ImageRenderMode::Graphic => ImageRenderMode::Quadrants,
+                        ImageRenderMode::Quadrants => ImageRenderMode::Auto,
+                    };
+                    return true;
+                }
+                _ => return false,
+            }
         }
         if kind == BufKind::Run && key == "q" && self.windows.len() > 1 {
             self.delete_window();

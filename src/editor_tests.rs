@@ -1894,3 +1894,15 @@ fn dragging_window_dividers_resizes_splits() {
     assert!(*after > before);
     assert!(horizontal.mouse_resize.is_none());
 }
+
+#[test]
+fn image_buffer_allows_vim_leader_commands() {
+    let mut e = Editor::new();
+    e.bufs[e.cur].kind = BufKind::Image;
+    e.bufs[e.cur].image_data = Some(image::DynamicImage::new_rgb8(10, 10));
+    e.vim_mode = VimMode::Normal;
+
+    // Leader sequence SPC f should open the project file prompt even when on an Image buffer
+    keys(&mut e, "SPC f");
+    assert!(matches!(e.mode, Mode::Prompt(_)), "SPC f did not open the prompt");
+}

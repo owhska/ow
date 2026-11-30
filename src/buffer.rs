@@ -51,6 +51,13 @@ pub enum BufKind {
     Image,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ImageRenderMode {
+    Auto,
+    Graphic,
+    Quadrants,
+}
+
 /// Git gutter marks (0 = none).
 pub const MARK_ADDED: u8 = 1;
 pub const MARK_MODIFIED: u8 = 2;
@@ -99,6 +106,10 @@ pub struct Buffer {
     redo: Vec<Edit>,
     saved_len: Option<usize>,
     pub image_data: Option<DynamicImage>,
+    pub image_zoom: f32,
+    pub image_pan_x: i32,
+    pub image_pan_y: i32,
+    pub image_render_mode: ImageRenderMode,
 }
 
 pub fn byte_of(s: &str, col: usize) -> usize {
@@ -162,6 +173,10 @@ impl Buffer {
             redo: Vec::new(),
             saved_len: Some(0),
             image_data: None,
+            image_zoom: 1.0,
+            image_pan_x: 0,
+            image_pan_y: 0,
+            image_render_mode: ImageRenderMode::Auto,
         }
     }
 
@@ -268,6 +283,7 @@ impl Buffer {
             if let Ok(img) = image::open(path) {
                 buffer.kind = BufKind::Image;
                 buffer.image_data = Some(img);
+                buffer.read_only = true;
                 if let Ok(metadata) = std::fs::metadata(path) {
                     buffer.mtime = metadata.modified().ok();
                     buffer.file_size = Some(metadata.len());
