@@ -3816,11 +3816,11 @@ impl Editor {
                     if b.image_render_mode == ImageRenderMode::Graphic {
                         b.image_render_mode = ImageRenderMode::Quadrants;
                         crate::image_widget::clear_terminal_graphics();
-                        self.say("Image mode: Unicode Quadrants (Text fallback)");
+                        self.say("Image mode: Unicode Quadrants");
                     } else {
                         b.image_render_mode = ImageRenderMode::Graphic;
                         b.image_graphic_dirty = true;
-                        self.say("Image mode: Terminal Graphics Protocol (Kitty / iTerm2)");
+                        self.say("Image mode: Terminal Graphics Protocol");
                     }
                     return true;
                 }
