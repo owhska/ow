@@ -3,7 +3,9 @@ use crate::buffer::*;
 use crate::editor::*;
 use crate::image_widget::ImageWidget;
 use crate::syntax::palette::*;
-use crate::syntax::{is_basic_theme, is_solar_theme, terminal_theme_style};
+use crate::syntax::{
+    is_basic_theme, is_reverse_theme, is_solar_theme, is_vim_vim_theme, terminal_theme_style,
+};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::Widget;
@@ -96,7 +98,7 @@ fn special_styles(
                 paint(
                     snippet_start + match_start,
                     snippet_start + match_end,
-                    Style::default().bg(search_bg()).fg(Color::Black),
+                    Style::default().bg(search_bg()).fg(search_fg()),
                 );
             }
             _ => paint(0, length, bold()),
@@ -111,7 +113,7 @@ fn special_styles(
                 paint(
                     snippet_start + match_start,
                     snippet_start + match_end,
-                    Style::default().bg(search_bg()).fg(Color::Black),
+                    Style::default().bg(search_bg()).fg(search_fg()),
                 );
             }
             _ if line.starts_with("$ ") => {
@@ -137,7 +139,7 @@ fn special_styles(
                 paint(0, length, fg(c(ERROR)).add_modifier(Modifier::BOLD));
             }
             _ if line.starts_with("Process stopped by user") => {
-                paint(0, length, fg(c(WARN)).add_modifier(Modifier::BOLD));
+                paint(0, length, fg(warn_color()).add_modifier(Modifier::BOLD));
             }
             _ if line.starts_with("Command finished in ") => {
                 paint(0, length, fg(c(DIM)));
@@ -147,7 +149,7 @@ fn special_styles(
                 if lower.contains("error") || lower.contains("fatal") {
                     paint(0, length, fg(c(ERROR)));
                 } else if lower.contains("warning") {
-                    paint(0, length, fg(c(WARN)));
+                    paint(0, length, fg(warn_color()));
                 }
             }
         },
@@ -434,6 +436,10 @@ fn render_window(
         let mut overlays: Vec<(usize, usize, Style)> = Vec::new();
         let line_length = line.chars().count();
 
+        if (is_reverse_theme() || is_vim_vim_theme()) && is_active && line_index == cursor.line {
+            overlays.push((0, line_length, Style::default().bg(c(LINE))));
+        }
+
         if kind == BufKind::GitDiff {
             if let Some(paths) = line.strip_prefix("diff --git ") {
                 let path_start = line_length - paths.chars().count();
@@ -522,7 +528,7 @@ fn render_window(
         if is_active && editor.vim_mode == VimMode::Insert {
             for pos in &editor.vim_multi_cursors {
                 if pos.line == line_index && pos.col < line_length {
-                    overlays.push((pos.col, pos.col + 1, Style::default().bg(c(WARN)).fg(Color::Black)));
+                    overlays.push((pos.col, pos.col + 1, Style::default().bg(warn_color()).fg(Color::Black)));
                 }
             }
         }
@@ -545,7 +551,7 @@ fn render_window(
                     overlays.push((
                         start_column,
                         end_column,
-                        Style::default().bg(search_bg()).fg(Color::Black),
+                        Style::default().bg(search_bg()).fg(search_fg()),
                     ));
                 }
             }
@@ -554,7 +560,7 @@ fn render_window(
                     overlays.push((
                         start.col,
                         end.col,
-                        Style::default().bg(search_bg()).fg(Color::Black),
+                        Style::default().bg(search_bg()).fg(search_fg()),
                     ));
                 }
             }
@@ -606,7 +612,12 @@ fn render_window(
                         line_index + 1,
                         width = line_number_width - 1
                     );
-                    let number_style = if (is_solar_theme() || is_basic_theme())
+                    let number_style = if (is_reverse_theme() || is_vim_vim_theme())
+                        && is_active
+                        && line_index == cursor.line
+                    {
+                        cursor_line_number_style()
+                    } else if (is_solar_theme() || is_basic_theme())
                         && is_active
                         && line_index == cursor.line
                     {
@@ -618,9 +629,19 @@ fn render_window(
                 }
             }
 
+            let text_x = rect.x + (git_gutter_width + line_number_width) as u16;
+            if (is_reverse_theme() || is_vim_vim_theme()) && is_active && line_index == cursor.line {
+                frame_buffer.set_string(
+                    text_x,
+                    y,
+                    " ".repeat(text_width),
+                    Style::default().bg(c(LINE)),
+                );
+            }
+
             paint_line(
                 frame_buffer,
-                rect.x + (git_gutter_width + line_number_width) as u16,
+                text_x,
                 y,
                 text_width,
                 if editor.wrap { segment_left } else { left },
@@ -631,7 +652,7 @@ fn render_window(
             );
 
             if is_active
-                && (is_solar_theme() || is_basic_theme())
+                && (is_solar_theme() || is_basic_theme() || is_reverse_theme() || is_vim_vim_theme())
                 && cursor.line == line_index
                 && cursor.col == line_length
             {
@@ -893,7 +914,7 @@ fn render_completion_popup(
         return;
     }
 
-    let border_style = Style::default().fg(c(DIM)).bg(c(LINE));
+    let border_style = Style::default().fg(border_color()).bg(c(LINE));
     let body_style = Style::default().fg(c(FG)).bg(c(LINE));
     let selected_style = menu_selected_style();
     let inner_width = panel_width.saturating_sub(2) as usize;
@@ -944,7 +965,7 @@ fn render_prompt_results_popup(
     let x = area.x.saturating_add(area.width.saturating_sub(panel_width) / 2);
     let y = area.y.saturating_add((available_height as u16).saturating_sub(panel_height) / 2);
 
-    let border_style = Style::default().fg(c(DIM)).bg(c(LINE));
+    let border_style = Style::default().fg(border_color()).bg(c(LINE));
     let body_style = Style::default().fg(c(FG)).bg(c(LINE));
     let input_style = body_style.add_modifier(Modifier::BOLD);
     let selected_style = menu_selected_style();
@@ -952,6 +973,13 @@ fn render_prompt_results_popup(
     let top = format!("┌{}┐", "─".repeat(inner_width));
     let bottom = format!("└{}┘", "─".repeat(inner_width));
     let separator = format!("├{}┤", "─".repeat(inner_width));
+    
+    for row in 0..panel_height {
+        for col in 0..panel_width {
+            buffer.get_mut(x + col, y + row).set_style(body_style);
+        }
+    }
+
     let field_width = inner_width.saturating_sub(2);
     let field = format!("{}{}", prompt.label, prompt.input);
     let field = truncate_display_width(&field, field_width);
@@ -1012,8 +1040,8 @@ fn render_prompt_results_popup(
                         row_y,
                         matched,
                         Style::default()
-                            .fg(Color::Black)
-                            .bg(c(CONST))
+                            .fg(search_fg())
+                            .bg(search_bg())
                             .add_modifier(Modifier::BOLD),
                     );
                     buffer.set_string(match_x + matched_width, row_y, after, style);
@@ -1111,7 +1139,7 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
             Rect::new(0, 0, tree_width, (height - 1) as u16),
         );
         for row in 0..height.saturating_sub(1) as u16 {
-            frame_buffer.set_string(tree_width, row, "│", fg(c(DIM)));
+            frame_buffer.set_string(tree_width, row, "│", fg(border_color()));
         }
     }
 

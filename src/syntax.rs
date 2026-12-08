@@ -26,6 +26,8 @@ fn themes() -> &'static ThemeSet {
         ts.themes.insert(VIM_DEFAULT_LIGHT.to_string(), vim_default_light_theme());
         ts.themes.insert(SOLAR.to_string(), solar_theme());
         ts.themes.insert(BASIC.to_string(), basic_theme());
+        ts.themes.insert(REVERSE.to_string(), reverse_theme());
+        ts.themes.insert(VIM_VIM.to_string(), vim_vim_theme());
         ts
     })
 }
@@ -39,6 +41,8 @@ fn resolve_theme_name(name: &str, themes: &ThemeSet) -> Option<String> {
         "vim-light" | "vim default light" => VIM_DEFAULT_LIGHT,
         "solar" => SOLAR,
         "basic" => BASIC,
+        "reverse" => REVERSE,
+        "vim-vim" | "vim_vim" => VIM_VIM,
         _ => name,
     };
     themes.themes.contains_key(resolved).then(|| resolved.to_string())
@@ -136,6 +140,39 @@ pub mod palette {
                 _ => super::rgb(rgb.0, rgb.1, rgb.2),
             };
         }
+        if super::is_reverse_theme() {
+            let rgb = match rgb {
+                FG => (255, 255, 255),
+                DIM => (179, 179, 179),
+                KEYWORD => (0, 255, 255),
+                FUNC => (135, 206, 250),
+                STRING => (255, 99, 71),
+                TYPE => (152, 251, 152),
+                CONST => (127, 255, 212),
+                SPECIAL => (255, 0, 255),
+                ERROR => (213, 78, 83),
+                INFO => (0, 255, 0),
+                SEL => (65, 105, 225),
+                LINE => (16, 16, 16),
+                _ => rgb,
+            };
+            return super::rgb(rgb.0, rgb.1, rgb.2);
+        }
+        if super::is_vim_vim_theme() {
+            let rgb = match rgb {
+                FG => (221, 221, 221),
+                DIM => (133, 133, 133),
+                KEYWORD => (175, 95, 0),
+                FUNC | TYPE | CONST => (221, 221, 221),
+                STRING | ERROR => (204, 4, 3),
+                SPECIAL => (13, 205, 205),
+                INFO => (25, 203, 0),
+                SEL => (48, 48, 48),
+                LINE => (24, 24, 24),
+                _ => rgb,
+            };
+            return super::rgb(rgb.0, rgb.1, rgb.2);
+        }
         let rgb = if super::is_solar_theme() {
             match rgb {
                 FG => (0, 0, 0),
@@ -181,6 +218,18 @@ pub mod palette {
             } else {
                 Style::default().fg(super::rgb(0x1A, 0x1B, 0x18)).bg(super::rgb(0x9B, 0x93, 0x8B))
             }
+        } else if super::is_reverse_theme() {
+            if active {
+                Style::default().fg(super::rgb(0xBB, 0xBB, 0xBC)).bg(super::rgb(0x33, 0x33, 0x33))
+            } else {
+                Style::default().fg(super::rgb(0xCC, 0xCC, 0xCC)).bg(super::rgb(0x03, 0x02, 0x01))
+            }
+        } else if super::is_vim_vim_theme() {
+            if active {
+                Style::default().fg(super::rgb(0xDD, 0xDD, 0xDD)).bg(super::rgb(0x30, 0x30, 0x30))
+            } else {
+                Style::default().fg(super::rgb(0x88, 0x88, 0x88)).bg(super::rgb(0x18, 0x18, 0x18))
+            }
         } else if super::is_solar_theme() {
             if active {
                 Style::default().fg(Color::Black).bg(super::rgb(128, 255, 160))
@@ -197,6 +246,13 @@ pub mod palette {
     pub fn menu_selected_style() -> Style {
         if super::is_basic_theme() {
             Style::default().fg(super::rgb(0x1A, 0x1B, 0x18)).bg(super::rgb(0xD8, 0xC7, 0xAD))
+        } else if super::is_reverse_theme() {
+            Style::default().fg(c(FG)).bg(super::rgb(0x48, 0x48, 0x48))
+        } else if super::is_vim_vim_theme() {
+            Style::default()
+                .fg(super::rgb(0xFF, 0xFF, 0xFF))
+                .bg(super::rgb(0x30, 0x30, 0x30))
+                .add_modifier(Modifier::BOLD)
         } else if super::is_solar_theme() {
             Style::default().fg(Color::Black).bg(super::rgb(128, 255, 160))
         } else {
@@ -205,22 +261,63 @@ pub mod palette {
     }
 
     pub fn cursor_style() -> Style {
-        if super::is_basic_theme() {
-            Style::default().fg(super::rgb(0xBF, 0xB7, 0xB1)).bg(super::rgb(0x3C, 0x3B, 0x37))
-        } else if super::is_solar_theme() {
-            Style::default().fg(Color::Black).bg(super::rgb(128, 255, 160))
+        if super::is_vim_vim_theme() {
+            Style::default().add_modifier(Modifier::REVERSED)
         } else {
-            Style::default()
+            Style::default().fg(Color::Black).bg(super::rgb(255, 165, 0))
         }
     }
 
     pub fn search_bg() -> Color {
         if super::is_basic_theme() {
             super::rgb(0xE5, 0xDA, 0xC8)
+        } else if super::is_reverse_theme() {
+            super::rgb(0xEE, 0x82, 0xEE)
+        } else if super::is_vim_vim_theme() {
+            super::rgb(0xFF, 0xFF, 0x00)
         } else if super::is_solar_theme() {
             super::rgb(128, 255, 160)
         } else if super::is_vim_default_light() {
             Color::Indexed(11)
+        } else {
+            c(WARN)
+        }
+    }
+
+    pub fn search_fg() -> Color {
+        if super::is_reverse_theme() {
+            super::rgb(0x65, 0x43, 0x21)
+        } else if super::is_vim_vim_theme() {
+            Color::Black
+        } else {
+            Color::Black
+        }
+    }
+
+    pub fn border_color() -> Color {
+        if super::is_reverse_theme() {
+            super::rgb(0x40, 0x40, 0x40)
+        } else if super::is_vim_vim_theme() {
+            super::rgb(0x50, 0x50, 0x50)
+        } else {
+            c(DIM)
+        }
+    }
+
+    pub fn cursor_line_number_style() -> Style {
+        let color = if super::is_vim_vim_theme() {
+            super::rgb(0xDD, 0xDD, 0xDD)
+        } else {
+            super::rgb(0xFF, 0xFF, 0x00)
+        };
+        Style::default().fg(color).add_modifier(Modifier::BOLD)
+    }
+
+    pub fn warn_color() -> Color {
+        if super::is_reverse_theme() {
+            super::rgb(0xFF, 0x8C, 0x00)
+        } else if super::is_vim_vim_theme() {
+            super::rgb(0xAF, 0x5F, 0x00)
         } else {
             c(WARN)
         }
@@ -231,8 +328,10 @@ pub mod palette {
             Color::Red
         } else if super::is_solar_theme() {
             super::rgb(179, 107, 0)
+        } else if super::is_vim_vim_theme() {
+            super::rgb(0x0D, 0xCD, 0xCD)
         } else {
-            c(WARN)
+            warn_color()
         }
     }
 
@@ -255,6 +354,10 @@ pub mod palette {
     pub fn git_diff_added_color() -> Option<Color> {
         if super::is_basic_theme() {
             Some(basic_git_green())
+        } else if super::is_reverse_theme() {
+            Some(super::rgb(0x00, 0xFF, 0x00))
+        } else if super::is_vim_vim_theme() {
+            Some(super::rgb(0x19, 0xCB, 0x00))
         } else {
             None
         }
@@ -267,6 +370,10 @@ pub mod palette {
     pub fn git_diff_removed_color() -> Option<Color> {
         if super::is_basic_theme() {
             Some(Color::Red)
+        } else if super::is_reverse_theme() {
+            Some(super::rgb(0xFF, 0x40, 0x40))
+        } else if super::is_vim_vim_theme() {
+            Some(super::rgb(0xCC, 0x04, 0x03))
         } else {
             None
         }
@@ -275,6 +382,10 @@ pub mod palette {
     pub fn git_diff_hunk_color() -> Option<Color> {
         if super::is_basic_theme() {
             Some(Color::DarkGray)
+        } else if super::is_reverse_theme() {
+            Some(super::rgb(0x40, 0xBF, 0xFF))
+        } else if super::is_vim_vim_theme() {
+            Some(super::rgb(0x0D, 0xCD, 0xCD))
         } else {
             None
         }
@@ -283,6 +394,8 @@ pub mod palette {
     pub fn git_diff_meta_color() -> Option<Color> {
         if super::is_basic_theme() {
             Some(Color::DarkGray)
+        } else if super::is_vim_vim_theme() {
+            Some(super::rgb(0x50, 0x50, 0x50))
         } else {
             None
         }
@@ -292,7 +405,7 @@ pub mod palette {
         if super::is_basic_theme() {
             Color::Red
         } else {
-            c(WARN)
+            warn_color()
         }
     }
 }
@@ -301,6 +414,8 @@ const CUSTOM: &str = "ow";
 const VIM_DEFAULT_LIGHT: &str = "vim-default-light";
 const SOLAR: &str = "solar";
 const BASIC: &str = "basic";
+const REVERSE: &str = "reverse";
+const VIM_VIM: &str = "vim-vim";
 
 fn is_custom() -> bool {
     active_theme_name() == CUSTOM
@@ -318,9 +433,21 @@ pub fn is_basic_theme() -> bool {
     active_theme_name() == BASIC
 }
 
+pub fn is_reverse_theme() -> bool {
+    active_theme_name() == REVERSE
+}
+
+pub fn is_vim_vim_theme() -> bool {
+    active_theme_name() == VIM_VIM
+}
+
 pub fn terminal_theme_style() -> Option<Style> {
     if is_basic_theme() {
         Some(Style::default().fg(rgb(0x1A, 0x1B, 0x18)).bg(rgb(0xBF, 0xB7, 0xB1)))
+    } else if is_reverse_theme() {
+        Some(Style::default().fg(Color::White).bg(Color::Black))
+    } else if is_vim_vim_theme() {
+        Some(Style::default().fg(rgb(0xDD, 0xDD, 0xDD)).bg(Color::Black))
     } else if is_solar_theme() {
         Some(Style::default().fg(Color::Black).bg(rgb(240, 226, 179)))
     } else if is_vim_default_light() {
@@ -550,6 +677,108 @@ fn basic_theme() -> Theme {
     }
 }
 
+fn reverse_theme() -> Theme {
+    use syntect::highlighting::{Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings};
+    let col = |r, g, b| C { r, g, b, a: 255 };
+    let mut scopes = Vec::new();
+    let mut add = |selectors: &str, foreground| {
+        if let Ok(scope) = selectors.parse::<ScopeSelectors>() {
+            scopes.push(ThemeItem {
+                scope,
+                style: StyleModifier { foreground: Some(foreground), background: None, font_style: None },
+            });
+        }
+    };
+    let white = col(255, 255, 255);
+    add("comment, punctuation.definition.comment", col(255, 127, 36));
+    add("string, punctuation.definition.string", col(255, 99, 71));
+    add("constant, support.constant, variable.other.constant, constant.numeric, keyword.other.unit", col(127, 255, 212));
+    add("keyword, storage, storage.modifier", col(0, 255, 255));
+    add("keyword.operator, punctuation, meta.brace", white);
+    add("entity.name.type, entity.name.class, entity.name.struct, entity.name.enum, entity.name.trait, entity.name.namespace, entity.name.union, entity.other.inherited-class, support.type, support.class, storage.type", col(152, 251, 152));
+    add("variable, support.variable, variable.parameter, variable.other", col(238, 220, 130));
+    add("entity.name.function, support.function, variable.function, meta.function-call entity.name.function", col(135, 206, 250));
+    add("variable.language, variable.parameter.function.language, support.macro, entity.name.function.macro, entity.name.function.preprocessor, meta.preprocessor, meta.annotation, meta.attribute, punctuation.definition.annotation, variable.annotation, storage.modifier.lifetime, entity.name.lifetime", col(255, 0, 255));
+    add("entity.name.tag", col(0, 255, 255));
+    add("entity.other.attribute-name", col(135, 206, 250));
+    add("markup.inserted, meta.diff.header.to-file", col(0, 255, 0));
+    add("markup.deleted, meta.diff.header.from-file", col(255, 64, 64));
+    add("markup.changed", col(64, 191, 255));
+    add("meta.diff.header, meta.diff.index, meta.separator.diff", col(176, 176, 176));
+    add("meta.diff.range, punctuation.definition.range.diff", col(255, 0, 255));
+    add("invalid, invalid.illegal", col(213, 78, 83));
+    Theme {
+        name: Some(REVERSE.to_string()),
+        author: Some("ow".to_string()),
+        settings: ThemeSettings {
+            foreground: Some(white),
+            background: Some(col(0, 0, 0)),
+            selection: Some(col(65, 105, 225)),
+            line_highlight: Some(col(16, 16, 16)),
+            ..Default::default()
+        },
+        scopes,
+    }
+}
+
+fn vim_vim_theme() -> Theme {
+    use syntect::highlighting::{Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings};
+    let col = |r, g, b| C { r, g, b, a: 255 };
+    let mut scopes = Vec::new();
+    let mut add = |selectors: &str, foreground, font_style| {
+        if let Ok(scope) = selectors.parse::<ScopeSelectors>() {
+            scopes.push(ThemeItem {
+                scope,
+                style: StyleModifier { foreground: Some(foreground), background: None, font_style },
+            });
+        }
+    };
+    let fg = col(221, 221, 221);
+    let red = col(204, 4, 3);
+    let orange = col(175, 95, 0);
+    let green = col(25, 203, 0);
+    let cyan = col(13, 205, 205);
+    let magenta = col(203, 30, 209);
+    let purple = col(135, 95, 255);
+    add("comment, punctuation.definition.comment", purple, None);
+    add("string, punctuation.definition.string, constant.character.escape", red, None);
+    add("constant.language.boolean, constant.language.null, keyword.other.boolean", green, None);
+    add("keyword, storage, storage.modifier", orange, None);
+    add("keyword.operator", green, None);
+    add("punctuation, meta.brace", cyan, None);
+    add("entity.name.function", fg, None);
+    add("meta.function-call entity.name.function, variable.function, entity.name.function.method", magenta, None);
+    add("support.function, support.function.builtin", green, None);
+    add("variable, variable.parameter, variable.other", fg, None);
+    add("variable.language", cyan, None);
+    add("entity.name.type, entity.name.class, entity.name.struct, entity.name.enum, entity.name.trait, entity.name.namespace, entity.name.union, entity.other.inherited-class, support.type, support.class, storage.type", fg, None);
+    add("storage.type.primitive, storage.type.builtin, support.type.builtin", green, None);
+    add("support.macro, entity.name.function.macro, entity.name.function.preprocessor, meta.preprocessor, meta.annotation, meta.attribute", magenta, None);
+    add("entity.name.tag, punctuation.definition.tag", cyan, None);
+    add("entity.other.attribute-name", fg, None);
+    add("markup.heading, entity.name.section", cyan, Some(FontStyle::BOLD));
+    add("markup.bold", fg, Some(FontStyle::BOLD));
+    add("markup.italic", fg, Some(FontStyle::ITALIC));
+    add("markup.underline.link, string.other.link, entity.name.link", cyan, Some(FontStyle::UNDERLINE));
+    add("markup.raw, markup.inline.raw", red, None);
+    add("markup.inserted, meta.diff.header.to-file", green, None);
+    add("markup.deleted, meta.diff.header.from-file", red, None);
+    add("markup.changed", cyan, None);
+    add("invalid, invalid.illegal", red, Some(FontStyle::BOLD));
+    Theme {
+        name: Some(VIM_VIM.to_string()),
+        author: Some("ow".to_string()),
+        settings: ThemeSettings {
+            foreground: Some(fg),
+            background: Some(col(0, 0, 0)),
+            selection: Some(col(48, 48, 48)),
+            line_highlight: Some(col(24, 24, 24)),
+            ..Default::default()
+        },
+        scopes,
+    }
+}
+
 // ---------------------------------------------------------------- palette
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tok {
@@ -603,6 +832,37 @@ fn tok_style(t: Tok) -> Style {
             Tok::Attr => f(SPECIAL),
             Tok::Section => f(SPECIAL).add_modifier(Modifier::BOLD),
             Tok::Key => f(FUNC),
+        };
+    }
+    if is_reverse_theme() {
+        use palette::*;
+        let f = |p: Rgb| Style::default().fg(c(p));
+        return match t {
+            Tok::Normal | Tok::Bracket => f(FG),
+            Tok::Variable => Style::default().fg(rgb(238, 220, 130)),
+            Tok::Keyword => f(KEYWORD),
+            Tok::Type => f(TYPE),
+            Tok::Str | Tok::Escape => f(STRING),
+            Tok::Comment => Style::default().fg(rgb(255, 127, 36)),
+            Tok::Number | Tok::Literal => f(CONST),
+            Tok::Func => f(FUNC),
+            Tok::Attr | Tok::Section => f(SPECIAL),
+            Tok::Key => f(FUNC),
+        };
+    }
+    if is_vim_vim_theme() {
+        use palette::*;
+        return match t {
+            Tok::Normal | Tok::Bracket | Tok::Variable | Tok::Number | Tok::Key => {
+                Style::default().fg(c(FG))
+            }
+            Tok::Keyword => Style::default().fg(c(KEYWORD)),
+            Tok::Type => Style::default().fg(c(TYPE)),
+            Tok::Str | Tok::Escape => Style::default().fg(c(STRING)),
+            Tok::Comment => Style::default().fg(rgb(135, 95, 255)),
+            Tok::Literal => Style::default().fg(c(INFO)),
+            Tok::Func => Style::default().fg(rgb(203, 30, 209)),
+            Tok::Attr | Tok::Section => Style::default().fg(c(SPECIAL)),
         };
     }
     if is_vim_default_light() {
@@ -1132,7 +1392,7 @@ fn conv(s: SyStyle) -> Style {
     if s.font_style.contains(FontStyle::BOLD) {
         st = st.add_modifier(Modifier::BOLD);
     }
-    if is_solar_theme() && s.font_style.contains(FontStyle::ITALIC) {
+    if (is_solar_theme() || is_vim_vim_theme()) && s.font_style.contains(FontStyle::ITALIC) {
         st = st.add_modifier(Modifier::ITALIC);
     }
     if s.font_style.contains(FontStyle::UNDERLINE) {
@@ -1197,6 +1457,63 @@ mod tests {
         assert!(theme.scopes.iter().any(|item| {
             item.style.foreground == Some(syntect::highlighting::Color { r: 135, g: 95, b: 255, a: 255 })
         }));
+    }
+
+    #[test]
+    fn reverse_theme_uses_requested_colors_and_is_selectable() {
+        let theme = &themes().themes[REVERSE];
+        assert_eq!(
+            theme.settings.background,
+            Some(syntect::highlighting::Color { r: 0, g: 0, b: 0, a: 255 })
+        );
+        assert_eq!(resolve_theme_name("Reverse", themes()).as_deref(), Some(REVERSE));
+        for color in [
+            (0, 255, 255),
+            (135, 206, 250),
+            (255, 99, 71),
+            (152, 251, 152),
+            (127, 255, 212),
+            (238, 220, 130),
+            (255, 127, 36),
+        ] {
+            assert!(theme.scopes.iter().any(|item| {
+                item.style.foreground
+                    == Some(syntect::highlighting::Color {
+                        r: color.0,
+                        g: color.1,
+                        b: color.2,
+                        a: 255,
+                    })
+            }));
+        }
+    }
+
+    #[test]
+    fn vim_vim_theme_uses_dark_vim_palette_and_is_selectable() {
+        let theme = &themes().themes[VIM_VIM];
+        assert_eq!(
+            theme.settings.background,
+            Some(syntect::highlighting::Color { r: 0, g: 0, b: 0, a: 255 })
+        );
+        assert_eq!(resolve_theme_name("vim_vim", themes()).as_deref(), Some(VIM_VIM));
+        for color in [
+            (135, 95, 255),
+            (204, 4, 3),
+            (175, 95, 0),
+            (25, 203, 0),
+            (13, 205, 205),
+            (203, 30, 209),
+        ] {
+            assert!(theme.scopes.iter().any(|item| {
+                item.style.foreground
+                    == Some(syntect::highlighting::Color {
+                        r: color.0,
+                        g: color.1,
+                        b: color.2,
+                        a: 255,
+                    })
+            }));
+        }
     }
 
     #[test]
