@@ -2291,6 +2291,15 @@ impl Editor {
             b.top = if keep_pos { b.top } else { 0 };
             b.cursor = if keep_pos { b.clamp(old) } else { Pos::default() };
         }
+        let (cursor, top, left) = {
+            let buffer = &self.bufs[idx];
+            (buffer.cursor, buffer.top, buffer.left)
+        };
+        for window in self.windows.iter_mut().filter(|window| window.buf_idx == idx) {
+            window.cursor = cursor;
+            window.top = top;
+            window.left = left;
+        }
         if idx != self.cur {
             self.switch_to(idx);
         }
@@ -5112,18 +5121,39 @@ mod sql_editor_tests {
 
         editor.vim_mode = VimMode::Normal;
         editor.show_sql_results("*SQL: test-db*", "test-db", "id\n42", VimMode::Normal);
+        editor.show_sql_results("*SQL: test-db*", "test-db", "id\n99", VimMode::Normal);
 
         assert_eq!(editor.buf().name, "*SQL: test-db*");
         assert_eq!(editor.vim_mode, VimMode::Normal);
         assert_eq!(editor.windows.len(), 2);
+        assert_eq!(
+            editor
+                .bufs
+                .iter()
+                .filter(|buffer| buffer.name == "*SQL results: test-db*")
+                .count(),
+            1
+        );
+        let result_buffer = editor
+            .bufs
+            .iter()
+            .find(|buffer| buffer.name == "*SQL results: test-db*")
+            .unwrap();
+        assert_eq!(result_buffer.text(), "id\n99");
         assert!(editor.bufs.iter().any(|buffer| {
             buffer.name == "*SQL results: test-db*"
                 && buffer.kind == BufKind::List
                 && buffer.read_only
         }));
-        assert!(editor.windows.iter().any(|window| {
-            editor.bufs[window.buf_idx].name == "*SQL results: test-db*"
-        }));
+        let result_window = editor
+            .windows
+            .iter()
+            .find(|window| {
+                editor.bufs[window.buf_idx].name == "*SQL results: test-db*"
+            })
+            .unwrap();
+        assert_eq!(result_window.cursor, result_buffer.cursor);
+        assert_eq!(result_window.top, result_buffer.top);
     }
 }
 
