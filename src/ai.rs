@@ -236,7 +236,7 @@ pub fn request_completion(
         "messages": [
             {
                 "role": "system",
-                "content": "You are an inline code completion engine. Return only the exact code to insert at the cursor. Do not include markdown, explanations, or text already present after the cursor. Keep the completion concise."
+                "content": "You are an inline code completion engine. Return only the exact code to insert at the cursor. Do not include markdown, explanations, or text already present after the cursor. Keep the completion concise. For natural-language text such as comments, documentation, and user-facing strings, use Brazilian Portuguese or English, never Spanish. Follow the language used nearby when it is Brazilian Portuguese or English; otherwise prefer English. Do not translate identifiers or change the surrounding code style."
             },
             { "role": "user", "content": context }
         ]
@@ -428,6 +428,8 @@ mod tests {
         assert_eq!(completion, "  println!(\"hello\");");
         assert!(headers.contains("Authorization: Bearer test-secret"));
         assert_eq!(request["model"], "test-model");
+        let system_prompt = request["messages"][0]["content"].as_str().unwrap();
+        assert!(system_prompt.contains("Brazilian Portuguese or English, never Spanish"));
         assert_eq!(request["messages"][1]["content"], "fn main() {");
     }
 }
