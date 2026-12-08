@@ -375,6 +375,11 @@ fn render_window(
         None
     };
     let search_highlight = editor.search_highlight;
+    let ai_suggestion = if is_active && editor.vim_mode == VimMode::Insert {
+        editor.current_ai_suggestion().map(str::to_string)
+    } else {
+        None
+    };
 
     let buffer = &mut editor.bufs[window.buf_idx];
 
@@ -642,6 +647,23 @@ fn render_window(
                 styles.as_deref(),
                 &overlays,
             );
+
+            if let Some(suggestion) = ai_suggestion.as_deref() {
+                if line_index == cursor.line {
+                    let completion = suggestion.lines().next().unwrap_or("");
+                    let cursor_column = display_col(&line, cursor.col, tab_width);
+                    let segment_start = if editor.wrap { segment_left } else { left };
+                    if cursor_column >= segment_start
+                        && cursor_column <= segments[segment_index].1
+                        && !completion.is_empty()
+                    {
+                        let x = text_x + cursor_column.saturating_sub(segment_start) as u16;
+                        if x < rect.x + rect.width {
+                            frame_buffer.set_string(x, y, completion, fg(c(DIM)));
+                        }
+                    }
+                }
+            }
 
             if is_active
                 && (is_solar_theme() || is_basic_theme() || is_reverse_theme() || is_vim_vim_theme())
@@ -973,7 +995,8 @@ fn render_prompt_results_popup(
     }
 
     let field_width = inner_width.saturating_sub(2);
-    let field = format!("{}{}", prompt.label, prompt.input);
+    let display_input = prompt.display_input();
+    let field = format!("{}{}", prompt.label, display_input);
     let field = truncate_display_width(&field, field_width);
     buffer.set_string(x, y, top, border_style);
     buffer.set_string(x, y + 1, "│", border_style);
@@ -982,7 +1005,7 @@ fn render_prompt_results_popup(
     buffer.set_string(x + panel_width - 1, y + 1, "│", border_style);
     buffer.set_string(x, y + 2, separator, border_style);
 
-    let before_cursor: String = prompt.input.chars().take(prompt.cur).collect();
+    let before_cursor: String = display_input.chars().take(prompt.cur).collect();
     let cursor_offset = unicode_width::UnicodeWidthStr::width(prompt.label.as_str())
         .saturating_add(unicode_width::UnicodeWidthStr::width(before_cursor.as_str()))
         .min(field_width.saturating_sub(1)) as u16;
@@ -1207,7 +1230,8 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
     match &editor.mode {
         Mode::Prompt(prompt) => {
             let popup_prompt = prompt.choices.is_some() && !matches!(&prompt.kind, PKind::Command);
-            let head = format!("{}{}", prompt.label, prompt.input);
+            let display_input = prompt.display_input();
+            let head = format!("{}{}", prompt.label, display_input);
             let popup_cursor = if popup_prompt {
                 render_prompt_results_popup(frame_buffer, area, echo_y, prompt)
             } else {
@@ -1224,8 +1248,7 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
                 );
 
                 let label_width = unicode_width::UnicodeWidthStr::width(prompt.label.as_str());
-                let input_width: usize = prompt
-                    .input
+                let input_width: usize = display_input
                     .chars()
                     .take(prompt.cur)
                     .map(|c| c.width().unwrap_or(1))

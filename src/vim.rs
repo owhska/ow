@@ -178,7 +178,8 @@ impl Editor {
     fn handle_vim_insert(&mut self, key: Key) -> bool {
         let n = key.name.as_str();
         if self.vim_recording_insert && !matches!(n, "ESC" | "C-[")
-            && !(matches!(n, "TAB" | "S-TAB") && !self.completion.items.is_empty())
+            && !(matches!(n, "TAB" | "S-TAB")
+                && (!self.completion.items.is_empty() || self.ai_suggestion.is_some()))
             && (key.ch.is_some() || matches!(n, "SPC" | "RET" | "DEL" | "TAB" | "S-TAB"))
         {
             self.vim_insert_record.push(key.clone());
@@ -304,6 +305,9 @@ impl Editor {
                 return true;
             }
             "TAB" => {
+                if self.accept_ai_suggestion() {
+                    return true;
+                }
                 if !self.completion.items.is_empty() {
                     self.cycle_completion(true);
                     return true;

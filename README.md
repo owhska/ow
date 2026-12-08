@@ -21,6 +21,36 @@ OW combines Vim's modal editing with the non-navigation commands and workflow of
 - **Emacs-style commands** provide editing operations, kill ring, search, buffers, windows, files and command execution.
 - **Space Leader** provides a consistent namespace for project, window, buffer and Git operations.
 
+## AI inline completion
+
+The existing local completion remains available. AI completion is disabled by default; run `M-x toggle-ai-completion` to enable or disable it. Once enabled and configured, OW requests an inline suggestion after a short pause while typing at the end of a file line. The suggestion appears as dim text; `TAB` accepts it when present, otherwise the existing completion behavior applies. `S-TAB` continues to cycle local suggestions.
+
+Configure OpenAI-compatible providers in `~/.config/ow/ai.json` (or `$XDG_CONFIG_HOME/ow/ai.json`):
+
+```json
+{
+  "provider": {
+    "my-provider": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Example provider",
+      "options": {
+        "baseURL": "https://api.example.com/v1",
+        "caCert": "/absolute/path/to/custom-ca.pem"
+      },
+      "models": {
+        "code-model": {
+          "name": "Example code model"
+        }
+      }
+    }
+  }
+}
+```
+
+In OW, run `M-x ai-select-provider`, `M-x ai-select-model`, then `M-x ai-set-api-key`; use `M-x toggle-ai-completion` to turn suggestions on. The API key prompt is masked; keys are stored separately per provider under `ai-keys/` with owner-only permissions on Unix. OW saves the selected provider, model, and enablement preference into `ai.json`. Requests use the provider's `/chat/completions` endpoint and include nearby code context, so the current code is sent to that provider. Requests run in the background; only one request is active at a time, and stale responses are ignored.
+
+`caCert` is optional; remove it when the provider uses a publicly trusted certificate. For a private CA or a missing intermediate, set it to the path of a local PEM certificate inside that provider's `options` (a `~/...` path is also supported). OW adds that certificate to its bundled public roots and keeps TLS verification enabled. The server should still be configured with its complete certificate chain when possible.
+
 ## Emacs core
 
 Emacs-style functionality for operations outside Vim's navigation and modal editing:
@@ -344,6 +374,7 @@ Push/pull use ssh-agent or the Git credential helper. These operations have not 
 | `gitcmds.rs` | Git and project commands |
 | `git.rs` | libgit2 wrapper |
 | `syntax.rs` / `langs.rs` | Syntax highlighting |
+| `ai.rs` | OpenAI-compatible inline completion |
 | `ui.rs` | ratatui rendering |
 
 ## Tests

@@ -19,6 +19,9 @@ pub enum PKind {
     FindFile,
     QuickFiles,
     SetTheme,
+    AiProvider,
+    AiModel,
+    AiApiKey,
     WriteFile,
     Switch,
     Kill,
@@ -44,6 +47,14 @@ pub enum PKind {
 enum RunEvent {
     Output(String),
     Finished(Result<ExitStatus, String>, bool),
+}
+
+struct PendingAiCompletion {
+    generation: u64,
+    buffer_index: usize,
+    cursor: Pos,
+    version: u64,
+    receiver: Receiver<Result<String, String>>,
 }
 
 const ASYNC_FILE_LOAD_THRESHOLD: u64 = 8 * 1024 * 1024;
@@ -95,6 +106,14 @@ impl Prompt {
         self.cur = s.chars().count();
         self.update();
         self
+    }
+
+    pub fn display_input(&self) -> String {
+        if matches!(self.kind, PKind::AiApiKey) {
+            "*".repeat(self.input.chars().count())
+        } else {
+            self.input.clone()
+        }
     }
 
     pub fn update(&mut self) {
@@ -672,6 +691,13 @@ pub struct Editor {
     completion_project_stamp: Option<Instant>,
     completion_project_language: String,
     completion_project_words: HashMap<String, usize>,
+    pub ai_suggestion: Option<String>,
+    ai_suggestion_context: Option<(usize, Pos, u64)>,
+    ai_config: Result<crate::ai::AiConfig, String>,
+    ai_config_error_shown: bool,
+    ai_generation: u64,
+    ai_pending_since: Option<Instant>,
+    ai_request: Option<PendingAiCompletion>,
     pub auto_pair: bool,
     pub kill_ring: Vec<String>,
     pub mode: Mode,
@@ -739,6 +765,10 @@ pub struct Editor {
 
 impl Editor {
     pub fn new() -> Self {
+        #[cfg(not(test))]
+        let ai_config = crate::ai::load_config();
+        #[cfg(test)]
+        let ai_config = Ok(crate::ai::AiConfig::default());
         let mut keymap = HashMap::new();
         let mut prefixes = HashSet::new();
         for (k, c) in BINDINGS {
@@ -788,6 +818,13 @@ impl Editor {
             completion_project_stamp: None,
             completion_project_language: String::new(),
             completion_project_words: HashMap::new(),
+            ai_suggestion: None,
+            ai_suggestion_context: None,
+            ai_config,
+            ai_config_error_shown: false,
+            ai_generation: 0,
+            ai_pending_since: None,
+            ai_request: None,
             auto_pair: true,
             kill_ring: Vec::new(),
             mode: Mode::Normal,
@@ -859,6 +896,384 @@ impl Editor {
     }
     pub fn say(&mut self, s: impl Into<String>) {
         self.msg = s.into();
+    }
+
+    pub(crate) fn ai_select_provider_cmd(&mut self) {
+        self.ai_config = crate::ai::load_config();
+        let config = match &self.ai_config {
+            Ok(config) => config,
+            Err(error) => {
+                self.say(error.clone());
+                return;
+            }
+        };
+        let providers: Vec<String> = config.providers.keys().cloned().collect();
+        if providers.is_empty() {
+            self.say(format!(
+                "No AI providers configured; edit {}",
+                crate::ai::config_path().display()
+            ));
+            return;
+        }
+        self.start_prompt(Prompt::new(
+            "AI provider: ",
+            PKind::AiProvider,
+            Some(providers),
+        ));
+    }
+
+    pub(crate) fn ai_select_model_cmd(&mut self) {
+        self.ai_config = crate::ai::load_config();
+        let config = match &self.ai_config {
+            Ok(config) => config,
+            Err(error) => {
+                self.say(error.clone());
+                return;
+            }
+        };
+        let Some(provider_id) = config.active_provider.as_deref() else {
+            self.say("Select an AI provider first");
+            return;
+        };
+        let Some(provider) = config.providers.get(provider_id) else {
+            self.say(format!("Unknown AI provider: {provider_id}"));
+            return;
+        };
+        let models: Vec<String> = provider.models.keys().cloned().collect();
+        if models.is_empty() {
+            self.say(format!("Provider {provider_id} has no models"));
+            return;
+        }
+        self.start_prompt(Prompt::new("AI model: ", PKind::AiModel, Some(models)));
+    }
+
+    pub(crate) fn ai_set_api_key_cmd(&mut self) {
+        self.ai_config = crate::ai::load_config();
+        let provider_id = match &self.ai_config {
+            Ok(config) => match config.active_provider.as_deref() {
+                Some(provider_id) => provider_id.to_string(),
+                None => {
+                    self.say("Select an AI provider first");
+                    return;
+                }
+            },
+            Err(error) => {
+                self.say(error.clone());
+                return;
+            }
+        };
+        self.start_prompt(Prompt::new(
+            &format!("API key for {provider_id}: "),
+            PKind::AiApiKey,
+            None,
+        ));
+    }
+
+    pub(crate) fn toggle_ai_completion_cmd(&mut self) {
+        self.ai_config = crate::ai::load_config();
+        let config = match &self.ai_config {
+            Ok(config) => config,
+            Err(error) => {
+                self.say(error.clone());
+                return;
+            }
+        };
+        let mut config = config.clone();
+        if config.completion_enabled {
+            config.completion_enabled = false;
+        } else {
+            let Some((provider_id, _, _, _)) = crate::ai::active_provider(&config) else {
+                self.say("Select an AI provider and model first");
+                return;
+            };
+            if let Err(error) = crate::ai::load_api_key(provider_id) {
+                self.say(format!("{error}; run M-x ai-set-api-key first"));
+                return;
+            }
+            config.completion_enabled = true;
+        }
+        match crate::ai::save_config(&config) {
+            Ok(()) => {
+                let enabled = config.completion_enabled;
+                self.ai_config = Ok(config);
+                self.ai_config_error_shown = false;
+                self.ai_generation = self.ai_generation.wrapping_add(1);
+                self.ai_pending_since = None;
+                self.ai_suggestion = None;
+                self.ai_suggestion_context = None;
+                self.say(format!(
+                    "AI completion {}",
+                    if enabled { "enabled" } else { "disabled" }
+                ));
+            }
+            Err(error) => self.say(error),
+        }
+    }
+
+    fn ai_provider_selected(&mut self, provider_id: &str) {
+        let Ok(mut config) = self.ai_config.clone() else {
+            self.say("Could not load AI provider configuration");
+            return;
+        };
+        if let Err(error) = crate::ai::select_provider(&mut config, provider_id) {
+            self.say(error);
+            return;
+        }
+        match crate::ai::save_config(&config) {
+            Ok(()) => {
+                self.ai_config = Ok(config);
+                self.ai_config_error_shown = false;
+                self.say(format!("AI provider selected: {provider_id}"));
+            }
+            Err(error) => self.say(error),
+        }
+    }
+
+    fn ai_model_selected(&mut self, model_id: &str) {
+        let Ok(mut config) = self.ai_config.clone() else {
+            self.say("Could not load AI provider configuration");
+            return;
+        };
+        if let Err(error) = crate::ai::select_model(&mut config, model_id) {
+            self.say(error);
+            return;
+        }
+        match crate::ai::save_config(&config) {
+            Ok(()) => {
+                self.ai_config = Ok(config);
+                self.ai_config_error_shown = false;
+                self.say(format!("AI model selected: {model_id}"));
+            }
+            Err(error) => self.say(error),
+        }
+    }
+
+    fn ai_api_key_entered(&mut self, key: &str) {
+        let provider_id = match &self.ai_config {
+            Ok(config) => config.active_provider.as_deref(),
+            Err(error) => {
+                self.say(error.clone());
+                return;
+            }
+        };
+        let Some(provider_id) = provider_id else {
+            self.say("Select an AI provider first");
+            return;
+        };
+        if key.trim().is_empty() {
+            self.say("API key cannot be empty");
+            return;
+        }
+        match crate::ai::save_api_key(provider_id, key) {
+            Ok(()) => {
+                self.ai_config_error_shown = false;
+                self.say(format!("API key saved for provider {provider_id}"));
+            }
+            Err(error) => self.say(error),
+        }
+    }
+
+    fn ai_request_context(&self) -> Option<(usize, Pos, u64, String)> {
+        if self.buf().kind != BufKind::File || !self.vim_multi_cursors.is_empty() {
+            return None;
+        }
+        let buffer = self.buf();
+        let cursor = buffer.cursor;
+        let current_line = buffer.line_text(cursor.line)?;
+        let chars: Vec<char> = current_line.chars().collect();
+        if cursor.col != chars.len() {
+            return None;
+        }
+
+        let first_line = cursor.line.saturating_sub(30);
+        let before = (first_line..cursor.line)
+            .filter_map(|line| buffer.line_text(line))
+            .chain(std::iter::once(current_line.to_string()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let after = ((cursor.line + 1)..(cursor.line + 9).min(buffer.line_count()))
+            .filter_map(|line| buffer.line_text(line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let before: String = before.chars().rev().take(6_000).collect::<Vec<_>>().into_iter().rev().collect();
+        let after: String = after.chars().take(2_000).collect();
+        let context = format!(
+            "Language: {}\nCode before cursor:\n{}\n\nCode after cursor:\n{}",
+            buffer.hl.name, before, after
+        );
+        Some((self.cur, cursor, buffer.version, context))
+    }
+
+    fn schedule_ai_completion(&mut self) {
+        self.ai_generation = self.ai_generation.wrapping_add(1);
+        self.ai_suggestion = None;
+        self.ai_suggestion_context = None;
+        self.ai_pending_since = None;
+
+        if !matches!(self.mode, Mode::Normal) || self.vim_mode != VimMode::Insert {
+            return;
+        }
+        let config = match &self.ai_config {
+            Ok(config) => config,
+            Err(_) => return,
+        };
+        if !config.completion_enabled {
+            return;
+        }
+        if crate::ai::active_provider(config).is_none() {
+            return;
+        }
+        if self.ai_request_context().is_some() {
+            self.ai_pending_since = Some(Instant::now());
+        }
+    }
+
+    fn poll_ai_completion(&mut self) -> bool {
+        let received = self.ai_request.as_ref().and_then(|pending| {
+            match pending.receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => {
+                    Some(Err("AI completion worker stopped unexpectedly".into()))
+                }
+            }
+        });
+        let mut redraw = false;
+        if let Some(result) = received {
+            if let Some(pending) = self.ai_request.take() {
+                let current = pending.generation == self.ai_generation
+                    && self.cur == pending.buffer_index
+                    && self.vim_mode == VimMode::Insert
+                    && self.bufs.get(pending.buffer_index).is_some_and(|buffer| {
+                        buffer.cursor == pending.cursor && buffer.version == pending.version
+                    });
+                if current {
+                    match result {
+                        Ok(suggestion) => {
+                            self.ai_suggestion = Some(suggestion);
+                            self.ai_suggestion_context = Some((
+                                pending.buffer_index,
+                                pending.cursor,
+                                pending.version,
+                            ));
+                        }
+                        Err(error) => self.say(error),
+                    }
+                    redraw = true;
+                }
+            }
+        }
+
+        if self.ai_request.is_none()
+            && self
+                .ai_pending_since
+                .is_some_and(|since| since.elapsed() >= Duration::from_millis(650))
+        {
+            self.ai_pending_since = None;
+            let config = match &self.ai_config {
+                Ok(config) => config,
+                Err(error) => {
+                    if !self.ai_config_error_shown {
+                        self.say(error.clone());
+                        self.ai_config_error_shown = true;
+                    }
+                    return true;
+                }
+            };
+            let Some((provider_id, model_id, provider, _)) = crate::ai::active_provider(config)
+            else {
+                if config.active_provider.is_some() && !self.ai_config_error_shown {
+                    self.say(
+                        "Selected AI provider/model is invalid; run M-x ai-select-provider and M-x ai-select-model",
+                    );
+                    self.ai_config_error_shown = true;
+                    return true;
+                }
+                return redraw;
+            };
+            let Some((buffer_index, cursor, version, context)) = self.ai_request_context() else {
+                return redraw;
+            };
+            let api_key = match crate::ai::load_api_key(provider_id) {
+                Ok(api_key) => api_key,
+                Err(error) => {
+                    if !self.ai_config_error_shown {
+                        self.say(format!("{error}; run M-x ai-set-api-key"));
+                        self.ai_config_error_shown = true;
+                        return true;
+                    }
+                    return redraw;
+                }
+            };
+            let provider_id = provider_id.to_string();
+            let model_id = model_id.to_string();
+            let base_url = provider.options.base_url.clone();
+            let ca_cert = provider
+                .options
+                .ca_cert
+                .as_deref()
+                .map(crate::ai::resolve_ca_cert_path);
+            let generation = self.ai_generation;
+            let (sender, receiver) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = sender.send(crate::ai::request_completion(
+                    &provider_id,
+                    &model_id,
+                    &base_url,
+                    ca_cert.as_deref(),
+                    &api_key,
+                    &context,
+                ));
+            });
+            self.ai_request = Some(PendingAiCompletion {
+                generation,
+                buffer_index,
+                cursor,
+                version,
+                receiver,
+            });
+            redraw = true;
+        }
+        redraw
+    }
+
+    pub(crate) fn accept_ai_suggestion(&mut self) -> bool {
+        let Some((buffer_index, cursor, version)) = self.ai_suggestion_context else {
+            return false;
+        };
+        if buffer_index != self.cur
+            || self.vim_mode != VimMode::Insert
+            || !self.bufs.get(buffer_index).is_some_and(|buffer| {
+                buffer.cursor == cursor && buffer.version == version
+            })
+        {
+            self.ai_suggestion = None;
+            self.ai_suggestion_context = None;
+            return false;
+        }
+        let Some(suggestion) = self.ai_suggestion.take() else {
+            return false;
+        };
+        let end = self.buf_mut().insert(cursor, &suggestion);
+        self.buf_mut().cursor = end;
+        self.ai_suggestion_context = None;
+        self.ai_pending_since = None;
+        self.ai_generation = self.ai_generation.wrapping_add(1);
+        true
+    }
+
+    pub fn current_ai_suggestion(&self) -> Option<&str> {
+        let (buffer_index, cursor, version) = self.ai_suggestion_context?;
+        if buffer_index == self.cur
+            && self.vim_mode == VimMode::Insert
+            && self.bufs.get(buffer_index).is_some_and(|buffer| {
+                buffer.cursor == cursor && buffer.version == version
+            })
+        {
+            self.ai_suggestion.as_deref()
+        } else {
+            None
+        }
     }
 
     // ------------------------------------------------------ files/buffers
@@ -2268,6 +2683,7 @@ impl Editor {
     pub fn tick(&mut self) -> bool {
         let mut redraw = self.poll_run();
         redraw |= self.poll_file_loads();
+        redraw |= self.poll_ai_completion();
         redraw |= self.poll_git_operation();
         redraw |= self.update_git_operation_status();
         redraw |= self.update_run_elapsed();
@@ -2363,6 +2779,7 @@ impl Editor {
             return;
         }
         let Some(key) = keys::parse(&ev) else { return };
+        let key_name = key.name.clone();
         if self.buf().kind == BufKind::Terminal {
             if self.terminal_ctrl_x_pending {
                 self.terminal_ctrl_x_pending = false;
@@ -2436,6 +2853,9 @@ impl Editor {
             self.update_completion();
         } else {
             self.completion.clear();
+        }
+        if !matches!(key_name.as_str(), "TAB" | "S-TAB") {
+            self.schedule_ai_completion();
         }
     }
 
@@ -2803,6 +3223,10 @@ impl Editor {
                 }
             }
             _ => {}
+        }
+        if matches!(self.mode, Mode::Normal) && self.vim_mode == VimMode::Insert {
+            self.update_completion();
+            self.schedule_ai_completion();
         }
     }
 
@@ -3538,6 +3962,9 @@ impl Editor {
                 }
                 Err(error) => self.say(error),
             },
+            PKind::AiProvider => self.ai_provider_selected(value.trim()),
+            PKind::AiModel => self.ai_model_selected(value.trim()),
+            PKind::AiApiKey => self.ai_api_key_entered(&value),
             PKind::DiredCreate(dir) => {
                 let input = value.trim();
                 if input.is_empty() {
@@ -4176,4 +4603,48 @@ fn is_completion_source_for(path: &str, language: &str) -> bool {
 
 include!("vim.rs");
 
+#[cfg(test)]
+mod ai_completion_tests {
+    use super::*;
+
+    fn editor_with_suggestion() -> Editor {
+        let mut editor = Editor::new();
+        editor.buf_mut().kind = BufKind::File;
+        editor.buf_mut().set_text("let value =");
+        editor.vim_mode = VimMode::Insert;
+        let cursor = editor.buf().end();
+        editor.buf_mut().cursor = cursor;
+        editor.ai_suggestion = Some(" 42;".into());
+        editor.ai_suggestion_context = Some((editor.cur, cursor, editor.buf().version));
+        editor
+    }
+
+    #[test]
+    fn accepts_current_ai_suggestion_at_the_cursor() {
+        let mut editor = editor_with_suggestion();
+
+        assert_eq!(editor.current_ai_suggestion(), Some(" 42;"));
+        assert!(editor.accept_ai_suggestion());
+        assert_eq!(editor.buf().text(), "let value = 42;");
+        assert!(editor.ai_suggestion.is_none());
+    }
+
+    #[test]
+    fn ai_completion_is_disabled_by_default() {
+        let editor = Editor::new();
+
+        assert!(!editor.ai_config.as_ref().unwrap().completion_enabled);
+    }
+
+    #[test]
+    fn does_not_accept_stale_ai_suggestion() {
+        let mut editor = editor_with_suggestion();
+        let cursor = editor.buf().cursor;
+        editor.buf_mut().insert(cursor, "!");
+        editor.buf_mut().cursor = cursor;
+
+        assert!(!editor.accept_ai_suggestion());
+        assert_eq!(editor.buf().text(), "let value =!");
+    }
+}
 

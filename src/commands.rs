@@ -1342,6 +1342,10 @@ pub static COMMANDS: &[(&str, Cmd)] = &[
     ("describe-bindings", |e| e.describe_bindings()),
     ("set-language", |e| e.set_language_cmd()),
     ("set-theme", |e| e.set_theme_cmd()),
+    ("ai-select-provider", |e| e.ai_select_provider_cmd()),
+    ("ai-select-model", |e| e.ai_select_model_cmd()),
+    ("ai-set-api-key", |e| e.ai_set_api_key_cmd()),
+    ("toggle-ai-completion", |e| e.toggle_ai_completion_cmd()),
     ("toggle-format-on-save", |e| e.toggle_format_on_save()),
     ("toggle-line-numbers", |e| {
         e.line_numbers = !e.line_numbers;

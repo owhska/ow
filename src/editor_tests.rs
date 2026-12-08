@@ -87,6 +87,13 @@ fn insert_completion_uses_project_source_files() {
 }
 
 #[test]
+fn api_key_prompt_masks_the_secret() {
+    let prompt = Prompt::new("API key: ", PKind::AiApiKey, None).with_input("sensitive");
+
+    assert_eq!(prompt.display_input(), "*********");
+}
+
+#[test]
 fn bash_completion_ignores_identifiers_from_other_languages() {
     let dir = tmpdir("bash-completion-language");
     let bash = dir.join("main.sh");
