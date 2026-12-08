@@ -714,7 +714,6 @@ fn reverse_theme() -> Theme {
             foreground: Some(white),
             background: Some(col(0, 0, 0)),
             selection: Some(col(65, 105, 225)),
-            line_highlight: Some(col(16, 16, 16)),
             ..Default::default()
         },
         scopes,
@@ -772,7 +771,6 @@ fn vim_vim_theme() -> Theme {
             foreground: Some(fg),
             background: Some(col(0, 0, 0)),
             selection: Some(col(48, 48, 48)),
-            line_highlight: Some(col(24, 24, 24)),
             ..Default::default()
         },
         scopes,
@@ -1466,6 +1464,7 @@ mod tests {
             theme.settings.background,
             Some(syntect::highlighting::Color { r: 0, g: 0, b: 0, a: 255 })
         );
+        assert_eq!(theme.settings.line_highlight, None);
         assert_eq!(resolve_theme_name("Reverse", themes()).as_deref(), Some(REVERSE));
         for color in [
             (0, 255, 255),
@@ -1495,6 +1494,7 @@ mod tests {
             theme.settings.background,
             Some(syntect::highlighting::Color { r: 0, g: 0, b: 0, a: 255 })
         );
+        assert_eq!(theme.settings.line_highlight, None);
         assert_eq!(resolve_theme_name("vim_vim", themes()).as_deref(), Some(VIM_VIM));
         for color in [
             (135, 95, 255),

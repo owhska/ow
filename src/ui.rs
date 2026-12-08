@@ -162,7 +162,12 @@ fn special_styles(
             if meta.is_none() {
                 paint(0, length, bold());
             } else if line.ends_with('/') {
-                paint(0, length, fg(c(FUNC)).add_modifier(Modifier::BOLD));
+                let style = if is_vim_vim_theme() {
+                    fg(Color::Rgb(13, 205, 205)).add_modifier(Modifier::BOLD)
+                } else {
+                    fg(c(FUNC)).add_modifier(Modifier::BOLD)
+                };
+                paint(0, length, style);
             }
         }
         BufKind::List | BufKind::Help => {
@@ -436,10 +441,6 @@ fn render_window(
         let mut overlays: Vec<(usize, usize, Style)> = Vec::new();
         let line_length = line.chars().count();
 
-        if (is_reverse_theme() || is_vim_vim_theme()) && is_active && line_index == cursor.line {
-            overlays.push((0, line_length, Style::default().bg(c(LINE))));
-        }
-
         if kind == BufKind::GitDiff {
             if let Some(paths) = line.strip_prefix("diff --git ") {
                 let path_start = line_length - paths.chars().count();
@@ -630,15 +631,6 @@ fn render_window(
             }
 
             let text_x = rect.x + (git_gutter_width + line_number_width) as u16;
-            if (is_reverse_theme() || is_vim_vim_theme()) && is_active && line_index == cursor.line {
-                frame_buffer.set_string(
-                    text_x,
-                    y,
-                    " ".repeat(text_width),
-                    Style::default().bg(c(LINE)),
-                );
-            }
-
             paint_line(
                 frame_buffer,
                 text_x,
