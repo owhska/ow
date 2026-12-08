@@ -707,7 +707,7 @@ pub struct Editor {
     completion_project_language: String,
     completion_project_words: HashMap<String, usize>,
     pub ai_suggestion: Option<String>,
-    ai_suggestion_context: Option<(usize, Pos, u64)>,
+    pub(crate) ai_suggestion_context: Option<(usize, Pos, u64)>,
     ai_config: Result<crate::ai::AiConfig, String>,
     ai_config_error_shown: bool,
     ai_generation: u64,
@@ -5000,6 +5000,19 @@ mod ai_completion_tests {
 
         assert_eq!(editor.current_ai_suggestion(), Some(" 42;"));
         assert!(editor.accept_ai_suggestion());
+        assert_eq!(editor.buf().text(), "let value = 42;");
+        assert!(editor.ai_suggestion.is_none());
+    }
+
+    #[test]
+    fn meta_a_accepts_inline_ai_suggestion() {
+        let mut editor = editor_with_suggestion();
+
+        editor.on_key(KeyEvent::new(
+            ratatui::crossterm::event::KeyCode::Char('a'),
+            ratatui::crossterm::event::KeyModifiers::ALT,
+        ));
+
         assert_eq!(editor.buf().text(), "let value = 42;");
         assert!(editor.ai_suggestion.is_none());
     }

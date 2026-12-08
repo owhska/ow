@@ -304,10 +304,12 @@ impl Editor {
                 self.delete_backward();
                 return true;
             }
-            "TAB" => {
+            "M-a" => {
                 if self.accept_ai_suggestion() {
                     return true;
                 }
+            }
+            "TAB" => {
                 if !self.completion.items.is_empty() {
                     self.cycle_completion(true);
                     return true;

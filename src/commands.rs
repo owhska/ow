@@ -991,6 +991,7 @@ impl Editor {
 
         t.push_str("VIM — INSERT MODE\n");
         t.push_str("  ESC                 return to Normal mode\n");
+        t.push_str("  M-a                 accept AI inline suggestion\n");
         t.push_str("  TAB / S-TAB         preview next / previous; otherwise indent / unindent\n");
         t.push_str("  RET                 insert newline with auto-indent\n");
         t.push_str("  ESC                 close suggestions and return to Normal mode\n");

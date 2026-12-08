@@ -650,7 +650,7 @@ fn render_window(
 
             if let Some(suggestion) = ai_suggestion.as_deref() {
                 if line_index == cursor.line {
-                    let completion = suggestion.lines().next().unwrap_or("");
+                    let completion = suggestion.split('\n').next().unwrap_or("");
                     let cursor_column = display_col(&line, cursor.col, tab_width);
                     let segment_start = if editor.wrap { segment_left } else { left };
                     if cursor_column >= segment_start
@@ -659,7 +659,19 @@ fn render_window(
                     {
                         let x = text_x + cursor_column.saturating_sub(segment_start) as u16;
                         if x < rect.x + rect.width {
-                            frame_buffer.set_string(x, y, completion, fg(c(DIM)));
+                            let width = (rect.x + rect.width).saturating_sub(x) as usize;
+                            let overlays = [(0, completion.chars().count(), fg(c(DIM)))];
+                            paint_line(
+                                frame_buffer,
+                                x,
+                                y,
+                                width,
+                                0,
+                                tab_width,
+                                completion,
+                                None,
+                                &overlays,
+                            );
                         }
                     }
                 }
@@ -700,6 +712,44 @@ fn render_window(
             }
 
             visual_row += 1;
+        }
+
+        if is_active && line_index == cursor.line {
+            if let Some(suggestion) = ai_suggestion.as_deref() {
+                for completion_line in suggestion.split('\n').skip(1) {
+                    let ghost_segments = if editor.wrap {
+                        crate::editor::wrap_segments(completion_line, tab_width, text_width)
+                    } else {
+                        vec![(left, left.saturating_add(text_width))]
+                    };
+                    for &(segment_left, _) in &ghost_segments {
+                        if visual_row < text_height {
+                            let y = rect.y + visual_row as u16;
+                            frame_buffer.set_string(
+                                rect.x,
+                                y,
+                                " ".repeat(git_gutter_width + line_number_width),
+                                Style::default(),
+                            );
+                            let overlays = [
+                                (0, completion_line.chars().count(), fg(c(DIM))),
+                            ];
+                            paint_line(
+                                frame_buffer,
+                                rect.x + (git_gutter_width + line_number_width) as u16,
+                                y,
+                                text_width,
+                                segment_left,
+                                tab_width,
+                                completion_line,
+                                None,
+                                &overlays,
+                            );
+                        }
+                        visual_row += 1;
+                    }
+                }
+            }
         }
     }
 
@@ -1364,6 +1414,37 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multiline_ai_suggestion_is_previewed_before_following_buffer_lines() {
+        let mut editor = Editor::new();
+        editor.buf_mut().kind = BufKind::File;
+        editor.buf_mut().set_text("let x =\nold line");
+        editor.buf_mut().cursor = Pos::new(0, 7);
+        editor.vim_mode = VimMode::Insert;
+        editor.line_numbers = false;
+        editor.wrap = false;
+        editor.ai_suggestion = Some(" 1;\nreturn x;\nnext();".into());
+        editor.ai_suggestion_context =
+            Some((editor.cur, editor.buf().cursor, editor.buf().version));
+
+        let rect = Rect::new(0, 0, 20, 6);
+        let mut frame = ratatui::buffer::Buffer::empty(rect);
+        let mut cursor_position = None;
+        render_window(
+            &mut frame,
+            &mut editor,
+            &Window::new(0, 0),
+            rect,
+            true,
+            None,
+            &mut cursor_position,
+        );
+
+        assert_eq!(frame[(0, 1)].symbol(), "r");
+        assert_eq!(frame[(0, 2)].symbol(), "n");
+        assert_eq!(frame[(0, 3)].symbol(), "o");
+    }
 
     #[test]
     fn wrapped_render_places_cursor_on_continuation_row() {

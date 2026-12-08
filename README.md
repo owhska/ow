@@ -23,7 +23,7 @@ OW combines Vim's modal editing with the non-navigation commands and workflow of
 
 ## AI inline completion
 
-The existing local completion remains available. AI completion is disabled by default; run `M-x toggle-ai-completion` to enable or disable it. Once enabled and configured, OW requests an inline suggestion after a short pause while typing at the end of a file line. The suggestion appears as dim text; `TAB` accepts it when present, otherwise the existing completion behavior applies. `S-TAB` continues to cycle local suggestions. For generated comments, documentation, and user-facing strings, AI suggestions are instructed to use Brazilian Portuguese or English (never Spanish), following nearby text when possible and otherwise preferring English.
+The existing local completion remains available. AI completion is disabled by default; run `M-x toggle-ai-completion` to enable or disable it. Once enabled and configured, OW requests an inline suggestion after a short pause while typing at the end of a file line. The full suggestion, including additional lines, appears as dim text before the following buffer content; press `M-a` to accept it. `TAB` / `S-TAB` continue to cycle local suggestions or indent / unindent when no local suggestions are available. For generated comments, documentation, and user-facing strings, AI suggestions are instructed to use Brazilian Portuguese or English (never Spanish), following nearby text when possible and otherwise preferring English.
 
 Configure OpenAI-compatible providers in `~/.config/ow/ow.json` (or `$XDG_CONFIG_HOME/ow/ow.json`):
 
