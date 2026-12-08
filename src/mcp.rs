@@ -40,6 +40,240 @@ pub fn enabled_local_servers(servers: &BTreeMap<String, McpServerConfig>) -> Vec
         .collect()
 }
 
+pub fn referenced_tables(sql: &str) -> Vec<String> {
+    let tokens = sql_tokens(sql);
+    let ctes = cte_names(&tokens);
+    let mut tables = Vec::new();
+    let mut seen = HashSet::new();
+
+    for (index, token) in tokens.iter().enumerate() {
+        let SqlToken::Word(keyword) = token else {
+            continue;
+        };
+        if !matches!(
+            keyword.to_ascii_lowercase().as_str(),
+            "from" | "join" | "update" | "into"
+        ) {
+            continue;
+        }
+
+        let mut next = index + 1;
+        while matches!(
+            tokens.get(next),
+            Some(SqlToken::Word(modifier)) if matches!(modifier.to_ascii_lowercase().as_str(), "only" | "lateral")
+        ) {
+            next += 1;
+        }
+        let Some(first) = tokens.get(next).and_then(sql_identifier) else {
+            continue;
+        };
+        let mut table = first;
+        let mut after = next + 1;
+        while matches!(tokens.get(after), Some(SqlToken::Dot)) {
+            let Some(part) = tokens.get(after + 1).and_then(sql_identifier) else {
+                break;
+            };
+            table.push('.');
+            table.push_str(&part);
+            after += 2;
+        }
+
+        if !table.contains('.') && ctes.iter().any(|cte| cte.eq_ignore_ascii_case(&table)) {
+            continue;
+        }
+        if seen.insert(table.to_ascii_lowercase()) {
+            tables.push(table);
+        }
+    }
+
+    tables
+}
+
+#[derive(Debug)]
+enum SqlToken {
+    Word(String),
+    QuotedIdentifier(String),
+    Dot,
+    OpenParen,
+    CloseParen,
+    Other,
+}
+
+fn sql_tokens(sql: &str) -> Vec<SqlToken> {
+    let bytes = sql.as_bytes();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index].is_ascii_whitespace() {
+            index += 1;
+        } else if bytes[index..].starts_with(b"--") {
+            index += 2;
+            while index < bytes.len() && bytes[index] != b'\n' {
+                index += next_char_len(sql, index);
+            }
+        } else if bytes[index..].starts_with(b"/*") {
+            index += 2;
+            let mut depth = 1;
+            while index < bytes.len() && depth > 0 {
+                if bytes[index..].starts_with(b"/*") {
+                    depth += 1;
+                    index += 2;
+                } else if bytes[index..].starts_with(b"*/") {
+                    depth -= 1;
+                    index += 2;
+                } else {
+                    index += next_char_len(sql, index);
+                }
+            }
+        } else if bytes[index] == b'\'' {
+            index += 1;
+            while index < bytes.len() {
+                if bytes[index] == b'\\' {
+                    index += 1 + bytes
+                        .get(index + 1)
+                        .map_or(0, |_| next_char_len(sql, index + 1));
+                } else if bytes[index] == b'\'' && bytes.get(index + 1) == Some(&b'\'') {
+                    index += 2;
+                } else if bytes[index] == b'\'' {
+                    index += 1;
+                    break;
+                } else {
+                    index += next_char_len(sql, index);
+                }
+            }
+        } else if let Some((delimiter, length)) = dollar_quote_start(sql, index) {
+            index += length;
+            if let Some(end) = sql[index..].find(&delimiter) {
+                index += end + delimiter.len();
+            } else {
+                break;
+            }
+        } else if matches!(bytes[index], b'"' | b'`' | b'[') {
+            let close = if bytes[index] == b'[' {
+                b']'
+            } else {
+                bytes[index]
+            };
+            index += 1;
+            let mut identifier = String::new();
+            while index < bytes.len() {
+                if bytes[index] == close && bytes.get(index + 1) == Some(&close) {
+                    identifier.push(close as char);
+                    index += 2;
+                } else if bytes[index] == close {
+                    index += 1;
+                    break;
+                } else {
+                    let length = next_char_len(sql, index);
+                    identifier.push_str(&sql[index..index + length]);
+                    index += length;
+                }
+            }
+            tokens.push(SqlToken::QuotedIdentifier(identifier));
+        } else if bytes[index] == b'.' {
+            tokens.push(SqlToken::Dot);
+            index += 1;
+        } else if bytes[index] == b'(' {
+            tokens.push(SqlToken::OpenParen);
+            index += 1;
+        } else if bytes[index] == b')' {
+            tokens.push(SqlToken::CloseParen);
+            index += 1;
+        } else {
+            let character = sql[index..].chars().next().unwrap();
+            if character.is_alphanumeric() || matches!(character, '_' | '$') {
+                let start = index;
+                while index < bytes.len() {
+                    let current = sql[index..].chars().next().unwrap();
+                    if !current.is_alphanumeric() && !matches!(current, '_' | '$') {
+                        break;
+                    }
+                    index += current.len_utf8();
+                }
+                tokens.push(SqlToken::Word(sql[start..index].to_string()));
+            } else {
+                tokens.push(SqlToken::Other);
+                index += character.len_utf8();
+            }
+        }
+    }
+    tokens
+}
+
+fn sql_identifier(token: &SqlToken) -> Option<String> {
+    match token {
+        SqlToken::Word(identifier) | SqlToken::QuotedIdentifier(identifier) => {
+            Some(identifier.clone())
+        }
+        _ => None,
+    }
+}
+
+fn cte_names(tokens: &[SqlToken]) -> Vec<String> {
+    let Some(SqlToken::Word(with)) = tokens.first() else {
+        return Vec::new();
+    };
+    if !with.eq_ignore_ascii_case("with") {
+        return Vec::new();
+    }
+
+    let mut names = Vec::new();
+    let mut index = 1;
+    if matches!(tokens.get(index), Some(SqlToken::Word(word)) if word.eq_ignore_ascii_case("recursive"))
+    {
+        index += 1;
+    }
+    loop {
+        let Some(name) = tokens.get(index).and_then(sql_identifier) else {
+            break;
+        };
+        names.push(name);
+        index += 1;
+        if matches!(tokens.get(index), Some(SqlToken::OpenParen)) {
+            index = after_balanced_parens(tokens, index);
+        }
+        if !matches!(tokens.get(index), Some(SqlToken::Word(word)) if word.eq_ignore_ascii_case("as"))
+        {
+            break;
+        }
+        index += 1;
+        if matches!(tokens.get(index), Some(SqlToken::Word(word)) if word.eq_ignore_ascii_case("not"))
+        {
+            index += 1;
+        }
+        if matches!(tokens.get(index), Some(SqlToken::Word(word)) if word.eq_ignore_ascii_case("materialized"))
+        {
+            index += 1;
+        }
+        if !matches!(tokens.get(index), Some(SqlToken::OpenParen)) {
+            break;
+        }
+        index = after_balanced_parens(tokens, index);
+        if !matches!(tokens.get(index), Some(SqlToken::Other)) {
+            break;
+        }
+        index += 1;
+    }
+    names
+}
+
+fn after_balanced_parens(tokens: &[SqlToken], open: usize) -> usize {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate().skip(open) {
+        match token {
+            SqlToken::OpenParen => depth += 1,
+            SqlToken::CloseParen => {
+                depth -= 1;
+                if depth == 0 {
+                    return index + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
 pub fn execute_sql_cancellable(
     server: &McpServerConfig,
     sql: &str,
@@ -748,6 +982,17 @@ mod tests {
         assert_eq!(
             statement_at_cursor(text, text.find("SELECT 2").unwrap()),
             "SELECT 2"
+        );
+    }
+
+    #[test]
+    fn finds_table_references_and_ignores_ctes_and_literals() {
+        let query = "WITH active AS (SELECT * FROM public.accounts) \
+            SELECT * FROM active JOIN \"audit\".\"events\" e ON e.id = active.id \
+            WHERE note = 'FROM fake' -- JOIN ignored";
+        assert_eq!(
+            referenced_tables(query),
+            vec!["public.accounts", "audit.events"]
         );
     }
 

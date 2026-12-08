@@ -61,6 +61,7 @@ struct PendingAiCompletion {
 struct PendingSqlQuery {
     query_buffer_name: String,
     server_id: String,
+    query: String,
     vim_mode: VimMode,
     cancel: mpsc::Sender<()>,
     receiver: Receiver<Result<String, String>>,
@@ -1173,6 +1174,7 @@ impl Editor {
             return;
         };
         let query_buffer_name = self.buf().name.clone();
+        let worker_query = query.clone();
         let vim_mode = self.vim_mode;
         let (sender, receiver) = mpsc::channel();
         let (cancel, cancel_receiver) = mpsc::channel();
@@ -1181,7 +1183,7 @@ impl Editor {
             .spawn(move || {
                 let _ = sender.send(crate::mcp::execute_sql_cancellable(
                     &server,
-                    &query,
+                    &worker_query,
                     &cancel_receiver,
                 ));
             });
@@ -1192,6 +1194,7 @@ impl Editor {
         self.sql_request = Some(PendingSqlQuery {
             query_buffer_name,
             server_id: server_id.clone(),
+            query,
             vim_mode,
             cancel,
             receiver,
@@ -1243,6 +1246,7 @@ impl Editor {
                 self.show_sql_results(
                     &pending.query_buffer_name,
                     &pending.server_id,
+                    &pending.query,
                     &output,
                     pending.vim_mode,
                 );
@@ -1293,10 +1297,18 @@ impl Editor {
         &mut self,
         query_buffer_name: &str,
         server_id: &str,
+        query: &str,
         output: &str,
         vim_mode: VimMode,
     ) {
         let result_name = format!("*SQL results: {server_id}*");
+        let tables = crate::mcp::referenced_tables(query);
+        let table_header = if tables.is_empty() {
+            "Tables (from SQL): (not detected)".to_string()
+        } else {
+            format!("Tables (from SQL): {}", tables.join(", "))
+        };
+        let output = format!("Database: {server_id}\n{table_header}\n\n{output}");
         let query_window = self
             .bufs
             .iter()
@@ -1326,7 +1338,7 @@ impl Editor {
             self.split_window_below();
             self.set_active_window(self.next_win_id - 1);
         }
-        self.open_special(&result_name, BufKind::List, output, Vec::new(), false);
+        self.open_special(&result_name, BufKind::List, &output, Vec::new(), false);
         self.buf_mut().read_only = true;
         if let Some(window) = query_window {
             self.set_active_window(window);
@@ -5052,6 +5064,7 @@ mod sql_editor_tests {
         editor.sql_request = Some(PendingSqlQuery {
             query_buffer_name: editor.buf().name.clone(),
             server_id: "test-db".into(),
+            query: "SELECT 1".into(),
             vim_mode: VimMode::Insert,
             cancel,
             receiver,
@@ -5120,8 +5133,20 @@ mod sql_editor_tests {
         let mut editor = editor_with_sql_buffer();
 
         editor.vim_mode = VimMode::Normal;
-        editor.show_sql_results("*SQL: test-db*", "test-db", "id\n42", VimMode::Normal);
-        editor.show_sql_results("*SQL: test-db*", "test-db", "id\n99", VimMode::Normal);
+        editor.show_sql_results(
+            "*SQL: test-db*",
+            "test-db",
+            "SELECT id FROM users",
+            "id\n42",
+            VimMode::Normal,
+        );
+        editor.show_sql_results(
+            "*SQL: test-db*",
+            "test-db",
+            "SELECT id FROM users",
+            "id\n99",
+            VimMode::Normal,
+        );
 
         assert_eq!(editor.buf().name, "*SQL: test-db*");
         assert_eq!(editor.vim_mode, VimMode::Normal);
@@ -5139,7 +5164,10 @@ mod sql_editor_tests {
             .iter()
             .find(|buffer| buffer.name == "*SQL results: test-db*")
             .unwrap();
-        assert_eq!(result_buffer.text(), "id\n99");
+        assert_eq!(
+            result_buffer.text(),
+            "Database: test-db\nTables (from SQL): users\n\nid\n99"
+        );
         assert!(editor.bufs.iter().any(|buffer| {
             buffer.name == "*SQL results: test-db*"
                 && buffer.kind == BufKind::List
