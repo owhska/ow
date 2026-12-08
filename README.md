@@ -49,6 +49,13 @@ Configure OpenAI-compatible providers in `~/.config/ow/ai.json` (or `$XDG_CONFIG
 
 In OW, run `M-x ai-select-provider`, `M-x ai-select-model`, then `M-x ai-set-api-key`; use `M-x toggle-ai-completion` to turn suggestions on. The API key prompt is masked; keys are stored separately per provider under `ai-keys/` with owner-only permissions on Unix. OW saves the selected provider, model, and enablement preference into `ai.json`. Requests use the provider's `/chat/completions` endpoint and include nearby code context, so the current code is sent to that provider. Requests run in the background; only one request is active at a time, and stale responses are ignored.
 
+To add personal rules for suggestions, create a plain-text `prompt` file at `~/.config/ow/prompt` (or `$XDG_CONFIG_HOME/ow/prompt`). OW reads it for each request, so edits take effect without restarting. For example:
+
+```text
+Prefer simple solutions that match the surrounding code style.
+Use existing project conventions and avoid adding unnecessary dependencies.
+```
+
 `caCert` is optional; remove it when the provider uses a publicly trusted certificate. For a private CA or a missing intermediate, set it to the path of a local PEM certificate inside that provider's `options` (a `~/...` path is also supported). OW adds that certificate to its bundled public roots and keeps TLS verification enabled. The server should still be configured with its complete certificate chain when possible.
 
 ## Emacs core

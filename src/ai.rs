@@ -64,6 +64,23 @@ pub fn config_path() -> PathBuf {
     crate::editor::ow_config_dir().join("ai.json")
 }
 
+pub fn prompt_path() -> PathBuf {
+    crate::editor::ow_config_dir().join("prompt")
+}
+
+pub fn load_custom_prompt() -> Result<Option<String>, String> {
+    read_custom_prompt(&prompt_path())
+}
+
+fn read_custom_prompt(path: &Path) -> Result<Option<String>, String> {
+    match fs::read_to_string(path) {
+        Ok(prompt) if prompt.trim().is_empty() => Ok(None),
+        Ok(prompt) => Ok(Some(prompt)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("Could not read {}: {error}", path.display())),
+    }
+}
+
 pub fn load_config() -> Result<AiConfig, String> {
     let path = config_path();
     match fs::read_to_string(&path) {
@@ -226,8 +243,14 @@ pub fn request_completion(
     ca_cert: Option<&Path>,
     api_key: &str,
     context: &str,
+    custom_prompt: Option<&str>,
 ) -> Result<String, String> {
     let endpoint = completion_endpoint(base_url)?;
+    let mut system_prompt = "You are an inline code completion engine. Return only the exact code to insert at the cursor. Do not include markdown, explanations, or text already present after the cursor. Keep the completion concise. For natural-language text such as comments, documentation, and user-facing strings, use Brazilian Portuguese or English, never Spanish. Follow the language used nearby when it is Brazilian Portuguese or English; otherwise prefer English. Do not translate identifiers or change the surrounding code style.".to_string();
+    if let Some(custom_prompt) = custom_prompt {
+        system_prompt.push_str("\n\nAdditional user rules (apply when relevant, but do not override the output and language requirements above):\n");
+        system_prompt.push_str(custom_prompt);
+    }
     let body = json!({
         "model": model_id,
         "stream": false,
@@ -236,7 +259,7 @@ pub fn request_completion(
         "messages": [
             {
                 "role": "system",
-                "content": "You are an inline code completion engine. Return only the exact code to insert at the cursor. Do not include markdown, explanations, or text already present after the cursor. Keep the completion concise. For natural-language text such as comments, documentation, and user-facing strings, use Brazilian Portuguese or English, never Spanish. Follow the language used nearby when it is Brazilian Portuguese or English; otherwise prefer English. Do not translate identifiers or change the surrounding code style."
+                "content": system_prompt
             },
             { "role": "user", "content": context }
         ]
@@ -420,6 +443,7 @@ mod tests {
             None,
             "test-secret",
             "fn main() {",
+            Some("Use descriptive variable names."),
         )
         .unwrap();
         let (headers, body) = server.join().unwrap();
@@ -430,6 +454,21 @@ mod tests {
         assert_eq!(request["model"], "test-model");
         let system_prompt = request["messages"][0]["content"].as_str().unwrap();
         assert!(system_prompt.contains("Brazilian Portuguese or English, never Spanish"));
+        assert!(system_prompt.contains("Use descriptive variable names."));
         assert_eq!(request["messages"][1]["content"], "fn main() {");
+    }
+
+    #[test]
+    fn reads_optional_custom_prompt_file() {
+        let path = std::env::temp_dir().join(format!("ow-ai-prompt-{}.txt", std::process::id()));
+        fs::write(&path, "Prefer clear names.\n").unwrap();
+
+        assert_eq!(
+            read_custom_prompt(&path).unwrap().as_deref(),
+            Some("Prefer clear names.\n")
+        );
+
+        fs::remove_file(&path).unwrap();
+        assert_eq!(read_custom_prompt(&path).unwrap(), None);
     }
 }

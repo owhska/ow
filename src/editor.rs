@@ -1216,14 +1216,18 @@ impl Editor {
             let generation = self.ai_generation;
             let (sender, receiver) = mpsc::channel();
             std::thread::spawn(move || {
-                let _ = sender.send(crate::ai::request_completion(
-                    &provider_id,
-                    &model_id,
-                    &base_url,
-                    ca_cert.as_deref(),
-                    &api_key,
-                    &context,
-                ));
+                let result = crate::ai::load_custom_prompt().and_then(|custom_prompt| {
+                    crate::ai::request_completion(
+                        &provider_id,
+                        &model_id,
+                        &base_url,
+                        ca_cert.as_deref(),
+                        &api_key,
+                        &context,
+                        custom_prompt.as_deref(),
+                    )
+                });
+                let _ = sender.send(result);
             });
             self.ai_request = Some(PendingAiCompletion {
                 generation,
