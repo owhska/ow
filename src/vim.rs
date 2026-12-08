@@ -1408,11 +1408,15 @@ impl Editor {
                 return true;
             }
             "RET" => {
-                self.next_line();
+                for _ in 0..count {
+                    self.next_line();
+                }
                 return true;
             }
             "DEL" => {
-                self.backward_char();
+                for _ in 0..count {
+                    self.backward_char();
+                }
                 return true;
             }
 

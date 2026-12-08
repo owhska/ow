@@ -1280,6 +1280,13 @@ fn vim_normal_enter_and_backspace_are_motions() {
     assert_eq!(e.buf().cursor, Pos::new(1, 0));
     assert_eq!(e.buf().lines, vec!["first", "second", "third"]);
 
+    e.buf_mut().cursor = Pos::new(0, 2);
+    keys(&mut e, "2 RET");
+    assert_eq!(e.buf().cursor, Pos::new(2, 2));
+    keys(&mut e, "2 DEL");
+    assert_eq!(e.buf().cursor, Pos::new(2, 0));
+    assert_eq!(e.buf().lines, vec!["first", "second", "third"]);
+
     std::fs::remove_dir_all(dir).ok();
 }
 
