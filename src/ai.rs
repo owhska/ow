@@ -22,6 +22,8 @@ pub struct AiConfig {
     pub active_provider: Option<String>,
     #[serde(rename = "activeModel", skip_serializing_if = "Option::is_none")]
     pub active_model: Option<String>,
+    #[serde(rename = "mcp")]
+    pub mcp: BTreeMap<String, crate::mcp::McpServerConfig>,
     #[serde(flatten)]
     extra: Map<String, Value>,
 }
@@ -61,6 +63,10 @@ pub struct AiModel {
 }
 
 pub fn config_path() -> PathBuf {
+    crate::editor::ow_config_dir().join("ow.json")
+}
+
+fn legacy_config_path() -> PathBuf {
     crate::editor::ow_config_dir().join("ai.json")
 }
 
@@ -86,7 +92,20 @@ pub fn load_config() -> Result<AiConfig, String> {
     match fs::read_to_string(&path) {
         Ok(contents) => serde_json::from_str(&contents)
             .map_err(|error| format!("Could not parse {}: {error}", path.display())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(AiConfig::default()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let legacy_path = legacy_config_path();
+            match fs::read_to_string(&legacy_path) {
+                Ok(contents) => serde_json::from_str(&contents)
+                    .map_err(|error| format!("Could not parse {}: {error}", legacy_path.display())),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    Ok(AiConfig::default())
+                }
+                Err(error) => Err(format!(
+                    "Could not read {}: {error}",
+                    legacy_path.display()
+                )),
+            }
+        }
         Err(error) => Err(format!("Could not read {}: {error}", path.display())),
     }
 }

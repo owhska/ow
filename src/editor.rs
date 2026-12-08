@@ -22,6 +22,7 @@ pub enum PKind {
     AiProvider,
     AiModel,
     AiApiKey,
+    SqlDatabase,
     WriteFile,
     Switch,
     Kill,
@@ -55,6 +56,19 @@ struct PendingAiCompletion {
     cursor: Pos,
     version: u64,
     receiver: Receiver<Result<String, String>>,
+}
+
+struct PendingSqlQuery {
+    query_buffer_name: String,
+    server_id: String,
+    vim_mode: VimMode,
+    cancel: mpsc::Sender<()>,
+    receiver: Receiver<Result<String, String>>,
+}
+
+struct PendingSqlSchema {
+    server_id: String,
+    receiver: Receiver<Result<Vec<String>, String>>,
 }
 
 const ASYNC_FILE_LOAD_THRESHOLD: u64 = 8 * 1024 * 1024;
@@ -698,6 +712,9 @@ pub struct Editor {
     ai_generation: u64,
     ai_pending_since: Option<Instant>,
     ai_request: Option<PendingAiCompletion>,
+    sql_request: Option<PendingSqlQuery>,
+    sql_schema_tables: HashMap<String, Vec<String>>,
+    pending_sql_schemas: Vec<PendingSqlSchema>,
     pub auto_pair: bool,
     pub kill_ring: Vec<String>,
     pub mode: Mode,
@@ -825,6 +842,9 @@ impl Editor {
             ai_generation: 0,
             ai_pending_since: None,
             ai_request: None,
+            sql_request: None,
+            sql_schema_tables: HashMap::new(),
+            pending_sql_schemas: Vec::new(),
             auto_pair: true,
             kill_ring: Vec::new(),
             mode: Mode::Normal,
@@ -1008,6 +1028,313 @@ impl Editor {
             }
             Err(error) => self.say(error),
         }
+    }
+
+    pub(crate) fn sql_command(&mut self) {
+        let servers = match crate::mcp::load_servers() {
+            Ok(servers) => servers,
+            Err(error) => {
+                self.say(error);
+                return;
+            }
+        };
+        let choices = crate::mcp::enabled_local_servers(&servers);
+        if choices.is_empty() {
+            self.say(format!(
+                "No enabled local MCP databases configured in {}",
+                crate::ai::config_path().display()
+            ));
+            return;
+        }
+        self.start_prompt(Prompt::new(
+            "SQL database: ",
+            PKind::SqlDatabase,
+            Some(choices),
+        ));
+    }
+
+    fn sql_database_selected(&mut self, server_id: &str) {
+        let servers = match crate::mcp::load_servers() {
+            Ok(servers) => servers,
+            Err(error) => {
+                self.say(error);
+                return;
+            }
+        };
+        let Some(server) = servers.get(server_id) else {
+            self.say(format!("Unknown MCP database: {server_id}"));
+            return;
+        };
+        if !server.enabled || server.transport_type != "local" || server.command.is_empty() {
+            self.say(format!("MCP database {server_id} is not configured as an enabled local server"));
+            return;
+        }
+
+        let base_name = format!("*SQL: {server_id}*");
+        let mut name = base_name.clone();
+        let mut suffix = 2;
+        while self.bufs.iter().any(|buffer| buffer.name == name) {
+            name = format!("{base_name} <{suffix}>");
+            suffix += 1;
+        }
+        let mut buffer = Buffer::new(&name);
+        buffer.sql_server = Some(server_id.to_string());
+        buffer.hl = Highlighter::by_name("SQL").unwrap_or_else(Highlighter::plain);
+        self.bufs.push(buffer);
+        self.switch_to(self.bufs.len() - 1);
+        self.vim_mode = VimMode::Insert;
+        self.say(format!(
+            "SQL buffer connected to {server_id}; M-RET or C-c C-r runs statement/selection"
+        ));
+        self.start_sql_schema_load(server_id.to_string(), server.clone());
+    }
+
+    pub(crate) fn sql_refresh_schema_cmd(&mut self) {
+        let Some(server_id) = self.buf().sql_server.clone() else {
+            self.say("Not in a SQL query buffer");
+            return;
+        };
+        let servers = match crate::mcp::load_servers() {
+            Ok(servers) => servers,
+            Err(error) => {
+                self.say(error);
+                return;
+            }
+        };
+        let Some(server) = servers.get(&server_id).cloned() else {
+            self.say(format!("Unknown MCP database: {server_id}"));
+            return;
+        };
+        self.start_sql_schema_load(server_id, server);
+    }
+
+    pub(crate) fn sql_stop_cmd(&mut self) {
+        self.poll_sql_query();
+        let Some(pending) = self.sql_request.take() else {
+            self.say("No SQL query is running");
+            return;
+        };
+        let _ = pending.cancel.send(());
+        self.say(format!(
+            "Cancellation requested for SQL query on {}",
+            pending.server_id
+        ));
+    }
+
+    fn start_sql_schema_load(&mut self, server_id: String, server: crate::mcp::McpServerConfig) {
+        if self
+            .pending_sql_schemas
+            .iter()
+            .any(|pending| pending.server_id == server_id)
+        {
+            self.say(format!("Already loading table names for {server_id}"));
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .name("ow-sql-schema".into())
+            .spawn(move || {
+                let _ = sender.send(crate::mcp::load_table_names(&server));
+            });
+        if let Err(error) = worker {
+            self.say(format!("Could not start schema lookup: {error}"));
+            return;
+        }
+        self.pending_sql_schemas.push(PendingSqlSchema {
+            server_id: server_id.clone(),
+            receiver,
+        });
+        self.say(format!("Loading table names from {server_id}..."));
+    }
+
+    fn execute_sql_query(&mut self) {
+        if self.sql_request.is_some() {
+            self.say("A SQL query is already running");
+            return;
+        }
+        let Some(server_id) = self.buf().sql_server.clone() else {
+            self.say("This is not a SQL query buffer");
+            return;
+        };
+        let query = self.sql_query_at_cursor();
+        if query.trim().is_empty() {
+            self.say("No SQL statement at cursor or selection");
+            return;
+        }
+        let servers = match crate::mcp::load_servers() {
+            Ok(servers) => servers,
+            Err(error) => {
+                self.say(error);
+                return;
+            }
+        };
+        let Some(server) = servers.get(&server_id).cloned() else {
+            self.say(format!("Unknown MCP database: {server_id}"));
+            return;
+        };
+        let query_buffer_name = self.buf().name.clone();
+        let vim_mode = self.vim_mode;
+        let (sender, receiver) = mpsc::channel();
+        let (cancel, cancel_receiver) = mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .name("ow-sql-query".into())
+            .spawn(move || {
+                let _ = sender.send(crate::mcp::execute_sql_cancellable(
+                    &server,
+                    &query,
+                    &cancel_receiver,
+                ));
+            });
+        if let Err(error) = worker {
+            self.say(format!("Could not start SQL query worker: {error}"));
+            return;
+        }
+        self.sql_request = Some(PendingSqlQuery {
+            query_buffer_name,
+            server_id: server_id.clone(),
+            vim_mode,
+            cancel,
+            receiver,
+        });
+        self.say(format!("Running SQL query on {server_id}..."));
+    }
+
+    fn sql_query_at_cursor(&self) -> String {
+        let buffer = self.buf();
+        if buffer.mark_active {
+            if let Some(mark) = buffer.mark {
+                let selection = buffer.text_in(mark, buffer.cursor);
+                if !selection.trim().is_empty() {
+                    return selection;
+                }
+            }
+        }
+        let text = buffer.text();
+        let cursor_char = (0..buffer.cursor.line)
+            .map(|line| buffer.line_len(line) + 1)
+            .sum::<usize>()
+            + buffer.cursor.col;
+        let cursor_byte = text
+            .char_indices()
+            .nth(cursor_char)
+            .map_or(text.len(), |(byte, _)| byte);
+        crate::mcp::statement_at_cursor(&text, cursor_byte)
+    }
+
+    fn poll_sql_query(&mut self) -> bool {
+        let received = self
+            .sql_request
+            .as_ref()
+            .and_then(|pending| match pending.receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => {
+                    Some(Err("SQL query worker stopped unexpectedly".into()))
+                }
+            });
+        let Some(result) = received else {
+            return false;
+        };
+        let Some(pending) = self.sql_request.take() else {
+            return false;
+        };
+        match result {
+            Ok(output) => {
+                self.show_sql_results(
+                    &pending.query_buffer_name,
+                    &pending.server_id,
+                    &output,
+                    pending.vim_mode,
+                );
+            }
+            Err(error) => self.say(format!("SQL query failed: {error}")),
+        }
+        true
+    }
+
+    fn poll_sql_schemas(&mut self) -> bool {
+        let mut pending = Vec::new();
+        let mut completed = Vec::new();
+        for request in self.pending_sql_schemas.drain(..) {
+            match request.receiver.try_recv() {
+                Ok(result) => completed.push((request.server_id, result)),
+                Err(TryRecvError::Empty) => pending.push(request),
+                Err(TryRecvError::Disconnected) => completed.push((
+                    request.server_id,
+                    Err("schema lookup worker stopped unexpectedly".into()),
+                )),
+            }
+        }
+        self.pending_sql_schemas = pending;
+
+        let mut redraw = false;
+        for (server_id, result) in completed {
+            match result {
+                Ok(tables) => {
+                    let count = tables.len();
+                    self.sql_schema_tables.insert(server_id.clone(), tables);
+                    if self.buf().sql_server.as_deref() == Some(server_id.as_str()) {
+                        self.say(format!("Loaded {count} table names from {server_id}"));
+                        if matches!(self.mode, Mode::Normal) && self.vim_mode == VimMode::Insert {
+                            self.update_completion();
+                        }
+                    }
+                }
+                Err(error) => {
+                    self.say(format!("Could not load table names for {server_id}: {error}"));
+                }
+            }
+            redraw = true;
+        }
+        redraw
+    }
+
+    fn show_sql_results(
+        &mut self,
+        query_buffer_name: &str,
+        server_id: &str,
+        output: &str,
+        vim_mode: VimMode,
+    ) {
+        let result_name = format!("*SQL results: {server_id}*");
+        let query_window = self
+            .bufs
+            .iter()
+            .position(|buffer| buffer.name == query_buffer_name)
+            .and_then(|index| {
+                self.windows
+                    .iter()
+                    .find(|window| window.buf_idx == index)
+                    .map(|window| window.id)
+            });
+        let result_window = self
+            .bufs
+            .iter()
+            .position(|buffer| buffer.name == result_name && buffer.kind == BufKind::List)
+            .and_then(|index| {
+                self.windows
+                    .iter()
+                    .find(|window| window.buf_idx == index)
+                    .map(|window| window.id)
+            });
+        if let Some(window) = result_window {
+            self.set_active_window(window);
+        } else {
+            if let Some(window) = query_window {
+                self.set_active_window(window);
+            }
+            self.split_window_below();
+            self.set_active_window(self.next_win_id - 1);
+        }
+        self.open_special(&result_name, BufKind::List, output, Vec::new(), false);
+        self.buf_mut().read_only = true;
+        if let Some(window) = query_window {
+            self.set_active_window(window);
+            self.vim_mode = vim_mode;
+        } else {
+            self.vim_mode = VimMode::Normal;
+        }
+        self.say(format!("SQL results from {server_id}"));
     }
 
     fn ai_provider_selected(&mut self, provider_id: &str) {
@@ -2688,6 +3015,8 @@ impl Editor {
         let mut redraw = self.poll_run();
         redraw |= self.poll_file_loads();
         redraw |= self.poll_ai_completion();
+        redraw |= self.poll_sql_query();
+        redraw |= self.poll_sql_schemas();
         redraw |= self.poll_git_operation();
         redraw |= self.update_git_operation_status();
         redraw |= self.update_run_elapsed();
@@ -2816,6 +3145,13 @@ impl Editor {
             }
             return;
         }
+        if matches!(self.mode, Mode::Normal)
+            && matches!(key_name.as_str(), "M-RET" | "C-M-RET" | "C-RET")
+            && self.buf().sql_server.is_some()
+        {
+            self.execute_sql_query();
+            return;
+        }
         if self.completion.preview.is_some()
             && !matches!(key.name.as_str(), "TAB" | "S-TAB" | "RET" | "ESC" | "C-[")
         {
@@ -2941,6 +3277,19 @@ impl Editor {
             })
             .map(|(word, count)| (word.clone(), 10 + (*count).min(10) as i32))
             .collect();
+
+        if let Some(server_id) = self.buf().sql_server.as_deref() {
+            if let Some(tables) = self.sql_schema_tables.get(server_id) {
+                for table in tables {
+                    if table.starts_with(&prefix) && table != &prefix {
+                        scores
+                            .entry(table.clone())
+                            .and_modify(|score| *score = (*score).max(500))
+                            .or_insert(500);
+                    }
+                }
+            }
+        }
 
         for word in crate::langs::completion_words(&self.buf().hl.name) {
             if word.starts_with(&prefix) && word != prefix.as_str() {
@@ -3969,6 +4318,7 @@ impl Editor {
             PKind::AiProvider => self.ai_provider_selected(value.trim()),
             PKind::AiModel => self.ai_model_selected(value.trim()),
             PKind::AiApiKey => self.ai_api_key_entered(&value),
+            PKind::SqlDatabase => self.sql_database_selected(value.trim()),
             PKind::DiredCreate(dir) => {
                 let input = value.trim();
                 if input.is_empty() {
@@ -4649,6 +4999,131 @@ mod ai_completion_tests {
 
         assert!(!editor.accept_ai_suggestion());
         assert_eq!(editor.buf().text(), "let value =!");
+    }
+}
+
+#[cfg(test)]
+mod sql_editor_tests {
+    use super::*;
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+
+    fn editor_with_sql_buffer() -> Editor {
+        let mut editor = Editor::new();
+        let mut query = Buffer::new("*SQL: test-db*");
+        query.sql_server = Some("test-db".into());
+        editor.bufs.push(query);
+        editor.switch_to(1);
+        editor.vim_mode = VimMode::Insert;
+        editor
+    }
+
+    #[test]
+    fn control_enter_starts_a_sql_request() {
+        let mut editor = editor_with_sql_buffer();
+
+        editor.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+
+        assert_eq!(editor.msg, "No SQL statement at cursor or selection");
+    }
+
+    #[test]
+    fn alt_enter_starts_a_sql_request() {
+        let mut editor = editor_with_sql_buffer();
+
+        editor.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+
+        assert_eq!(editor.msg, "No SQL statement at cursor or selection");
+    }
+
+    #[test]
+    fn sql_stop_signals_the_running_query_worker() {
+        let mut editor = editor_with_sql_buffer();
+        let (_result_sender, receiver) = mpsc::channel();
+        let (cancel, cancel_receiver) = mpsc::channel();
+        editor.sql_request = Some(PendingSqlQuery {
+            query_buffer_name: editor.buf().name.clone(),
+            server_id: "test-db".into(),
+            vim_mode: VimMode::Insert,
+            cancel,
+            receiver,
+        });
+
+        editor.sql_stop_cmd();
+
+        assert_eq!(cancel_receiver.try_recv(), Ok(()));
+        assert!(editor.sql_request.is_none());
+        assert!(editor.msg.contains("Cancellation requested"));
+    }
+
+    #[test]
+    fn sql_fallback_binding_runs_in_legacy_terminals() {
+        let mut editor = editor_with_sql_buffer();
+
+        editor.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        editor.on_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+
+        assert_eq!(editor.msg, "No SQL statement at cursor or selection");
+    }
+
+    #[test]
+    fn sql_completion_includes_tables_loaded_from_the_database() {
+        let mut editor = editor_with_sql_buffer();
+        editor.buf_mut().set_text("SELECT api_re");
+        let end = editor.buf().end();
+        editor.buf_mut().cursor = end;
+        editor.sql_schema_tables.insert(
+            "test-db".into(),
+            vec!["api_requerimentos".into(), "users".into()],
+        );
+
+        editor.update_completion();
+
+        assert!(
+            editor
+                .completion
+                .items
+                .contains(&"api_requerimentos".to_string())
+        );
+    }
+
+    #[test]
+    fn sql_execution_uses_statement_under_cursor() {
+        let mut editor = editor_with_sql_buffer();
+        editor.buf_mut().set_text("SELECT 1;\nSELECT 2;\nSELECT 3;");
+        editor.buf_mut().cursor = Pos::new(1, 8);
+
+        assert_eq!(editor.sql_query_at_cursor(), "SELECT 2");
+    }
+
+    #[test]
+    fn sql_execution_prefers_active_selection() {
+        let mut editor = editor_with_sql_buffer();
+        editor.buf_mut().set_text("SELECT 1;\nSELECT 2;");
+        editor.buf_mut().mark = Some(Pos::new(0, 0));
+        editor.buf_mut().mark_active = true;
+        editor.buf_mut().cursor = Pos::new(0, 8);
+
+        assert_eq!(editor.sql_query_at_cursor(), "SELECT 1");
+    }
+
+    #[test]
+    fn sql_results_open_below_and_return_focus_to_query() {
+        let mut editor = editor_with_sql_buffer();
+
+        editor.vim_mode = VimMode::Normal;
+        editor.show_sql_results("*SQL: test-db*", "test-db", "id\n42", VimMode::Normal);
+
+        assert_eq!(editor.buf().name, "*SQL: test-db*");
+        assert_eq!(editor.vim_mode, VimMode::Normal);
+        assert_eq!(editor.windows.len(), 2);
+        assert!(editor.bufs.iter().any(|buffer| {
+            buffer.name == "*SQL results: test-db*"
+                && buffer.kind == BufKind::List
+                && buffer.read_only
+        }));
+        assert!(editor.windows.iter().any(|window| {
+            editor.bufs[window.buf_idx].name == "*SQL results: test-db*"
+        }));
     }
 }
 

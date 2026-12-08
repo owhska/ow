@@ -1346,6 +1346,10 @@ pub static COMMANDS: &[(&str, Cmd)] = &[
     ("ai-select-model", |e| e.ai_select_model_cmd()),
     ("ai-set-api-key", |e| e.ai_set_api_key_cmd()),
     ("toggle-ai-completion", |e| e.toggle_ai_completion_cmd()),
+    ("sql-command", |e| e.sql_command()),
+    ("sql-execute", |e| e.execute_sql_query()),
+    ("sql-refresh-schema", |e| e.sql_refresh_schema_cmd()),
+    ("sql-stop", |e| e.sql_stop_cmd()),
     ("toggle-format-on-save", |e| e.toggle_format_on_save()),
     ("toggle-line-numbers", |e| {
         e.line_numbers = !e.line_numbers;
@@ -1490,6 +1494,7 @@ pub static BINDINGS: &[(&str, &str)] = &[
     ("M-q", "save-buffers-kill-terminal"),
     ("M-x", "execute-extended-command"),
     ("C-c C-c", "stop-run"),
+    ("C-c C-r", "sql-execute"),
     ("C-h b", "describe-bindings"),
     ("C-x g", "git-status"),
     ("C-x v d", "git-status"),

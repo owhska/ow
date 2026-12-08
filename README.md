@@ -25,7 +25,7 @@ OW combines Vim's modal editing with the non-navigation commands and workflow of
 
 The existing local completion remains available. AI completion is disabled by default; run `M-x toggle-ai-completion` to enable or disable it. Once enabled and configured, OW requests an inline suggestion after a short pause while typing at the end of a file line. The suggestion appears as dim text; `TAB` accepts it when present, otherwise the existing completion behavior applies. `S-TAB` continues to cycle local suggestions. For generated comments, documentation, and user-facing strings, AI suggestions are instructed to use Brazilian Portuguese or English (never Spanish), following nearby text when possible and otherwise preferring English.
 
-Configure OpenAI-compatible providers in `~/.config/ow/ai.json` (or `$XDG_CONFIG_HOME/ow/ai.json`):
+Configure OpenAI-compatible providers in `~/.config/ow/ow.json` (or `$XDG_CONFIG_HOME/ow/ow.json`):
 
 ```json
 {
@@ -47,7 +47,9 @@ Configure OpenAI-compatible providers in `~/.config/ow/ai.json` (or `$XDG_CONFIG
 }
 ```
 
-In OW, run `M-x ai-select-provider`, `M-x ai-select-model`, then `M-x ai-set-api-key`; use `M-x toggle-ai-completion` to turn suggestions on. The API key prompt is masked; keys are stored separately per provider under `ai-keys/` with owner-only permissions on Unix. OW saves the selected provider, model, and enablement preference into `ai.json`. Requests use the provider's `/chat/completions` endpoint and include nearby code context, so the current code is sent to that provider. Requests run in the background; only one request is active at a time, and stale responses are ignored.
+In OW, run `M-x ai-select-provider`, `M-x ai-select-model`, then `M-x ai-set-api-key`; use `M-x toggle-ai-completion` to turn suggestions on. The API key prompt is masked; keys are stored separately per provider under `ai-keys/` with owner-only permissions on Unix. OW saves the selected provider, model, and enablement preference into `ow.json`. Requests use the provider's `/chat/completions` endpoint and include nearby code context, so the current code is sent to that provider. Requests run in the background; only one request is active at a time, and stale responses are ignored.
+
+For compatibility, OW reads the old `ai.json` if `ow.json` does not exist; new settings are written to `ow.json`.
 
 To add personal rules for suggestions, create a plain-text `prompt` file at `~/.config/ow/prompt` (or `$XDG_CONFIG_HOME/ow/prompt`). OW reads it for each request, so edits take effect without restarting. For example:
 
@@ -57,6 +59,31 @@ Use existing project conventions and avoid adding unnecessary dependencies.
 ```
 
 `caCert` is optional; remove it when the provider uses a publicly trusted certificate. For a private CA or a missing intermediate, set it to the path of a local PEM certificate inside that provider's `options` (a `~/...` path is also supported). OW adds that certificate to its bundled public roots and keeps TLS verification enabled. The server should still be configured with its complete certificate chain when possible.
+
+## SQL through MCP
+
+Add an `mcp` object alongside `provider` in `~/.config/ow/ow.json` (or `$XDG_CONFIG_HOME/ow/ow.json`). Each enabled local server needs a command array that starts an MCP server:
+
+```json
+{
+  "mcp": {
+    "my-database": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "@modelcontextprotocol/server-postgres",
+        "postgresql://USER:PASSWORD@HOST:5432/DATABASE"
+      ],
+      "enabled": true
+    }
+  }
+}
+```
+
+Run `M-x sql-command`, choose an enabled database, and type SQL in the new buffer. OW asynchronously loads table names from `information_schema.tables` and offers them as completion candidates alongside its local SQL suggestions; start typing a table name and use `TAB` to accept a suggestion. Run `M-x sql-refresh-schema` to reload names after schema changes. `M-RET` (Alt+Enter) executes the SQL statement under the cursor, or the selected text when a selection is active. `C-c C-r` is an alternative for terminals that don't distinguish modified Enter keys. Run `M-x sql-stop` to cancel an active query; this terminates its local MCP process, which OW will restart for the next query. The database driver may not be able to roll back work already started on the server. The result opens in a pane below as a table, and the query buffer's current Vim mode is preserved. OW enables the Kitty keyboard protocol where supported so modified Enter keys can be distinguished. OW reuses a local MCP process for the editor session, uses its `query` tool with the SQL text, and waits up to 30 seconds for each MCP response. Table output displays at most 200 rows and 20 columns.
+
+The connection string is stored in the config and passed to the configured process as a command-line argument. Protect the file with restrictive permissions (for example, `chmod 600 ~/.config/ow/ow.json`) and use a database account with only the permissions needed. OW sends the SQL as written; only configure MCP servers and databases you trust.
 
 ## Emacs core
 

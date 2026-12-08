@@ -10,6 +10,7 @@ mod git;
 mod image_widget;
 mod keys;
 mod langs;
+mod mcp;
 mod syntax;
 mod terminal;
 mod ui;
@@ -17,7 +18,8 @@ mod ui;
 use editor::Editor;
 use ratatui::crossterm::cursor::SetCursorStyle;
 use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
 use ratatui::DefaultTerminal;
@@ -35,6 +37,8 @@ Git:     C-x g status, C-x v = diff, C-x v l log, C-x v g blame, C-x v a stage,
          C-x v c commit, C-x v o checkout, C-x v n/p hunks, C-x v F/P pull/push.
 AI:      M-x ai-select-provider/model, M-x ai-set-api-key,
          M-x toggle-ai-completion (disabled by default).
+SQL:     M-x sql-command selects a local MCP database; M-x sql-refresh-schema reloads tables;
+         M-RET or C-c C-r runs statement under cursor / selection; M-x sql-stop cancels it.
 Project: C-x p f find file in project, C-x p g grep project, M-g n/p next/prev match.
 Theme:   M-x set-theme; persists in ~/.config/ow/theme. OW_THEME=light|dark|<theme> overrides it.
 Format:  M-x toggle-format-on-save; config in ~/.config/ow/formater.";
@@ -156,8 +160,15 @@ fn main() -> io::Result<()> {
         EnableBracketedPaste,
         EnableMouseCapture
     );
+    #[cfg(unix)]
+    let _ = execute!(
+        io::stdout(),
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+    );
     let res = run(&mut term, &mut ed);
     ed.save_session();
+    #[cfg(unix)]
+    let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
     let _ = execute!(
         io::stdout(),
         SetCursorStyle::DefaultUserShape,

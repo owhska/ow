@@ -108,3 +108,25 @@ pub fn meta_of(key: &str) -> String {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_control_enter() {
+        let event = KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
+        assert_eq!(parse(&event).unwrap().name, "C-RET");
+    }
+
+    #[test]
+    fn normalizes_control_alt_enter() {
+        let event = KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL | KeyModifiers::ALT);
+        assert_eq!(parse(&event).unwrap().name, "C-M-RET");
+    }
+
+    #[test]
+    fn normalizes_alt_enter() {
+        let event = KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
+        assert_eq!(parse(&event).unwrap().name, "M-RET");
+    }
+}

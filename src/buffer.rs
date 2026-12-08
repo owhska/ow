@@ -73,6 +73,7 @@ struct Edit {
 pub struct Buffer {
     pub name: String,
     pub path: Option<PathBuf>,
+    pub sql_server: Option<String>,
     #[cfg(test)]
     pub lines: Vec<String>,
     text: Rope,
@@ -142,6 +143,7 @@ impl Buffer {
         Buffer {
             name: name.to_string(),
             path: None,
+            sql_server: None,
             #[cfg(test)]
             lines: vec![String::new()],
             text: Rope::new(),
