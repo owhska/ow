@@ -307,6 +307,22 @@ Highlighting is incremental and restarts near the viewport in huge files.
 - `OW_THEME=dark|light|<syntect theme name>` overrides the saved theme.
 - Add language support through `src/langs.rs`.
 
+## Automatic formatting
+
+Automatic formatting is disabled by default. Run `M-x toggle-format-on-save` to enable or disable it; the choice is saved in `~/.config/ow/format-on-save` (or `$XDG_CONFIG_HOME/ow/format-on-save`). When enabled, OW reads `~/.config/ow/formater` (or `$XDG_CONFIG_HOME/ow/formater`). Add one filetype and formatter list per line:
+
+```text
+python = ruff_format
+javascript = prettierd, prettier
+typescript = prettierd, prettier
+javascriptreact = prettierd, prettier
+typescriptreact = prettierd, prettier
+json = prettierd, prettier
+css = prettierd, prettier
+```
+
+List fallback formatters separated by commas; OW uses the first installed one. The older Lua-style entries with braces and quotes are still accepted. OW adapts `ruff_format`, `prettierd`, `prettier`, and `stylua` to their stdin interfaces; other names are run as executables that read stdin. It searches ancestor project directories for `node_modules/.bin`, `.venv/bin`, `venv/bin`, and `env/bin` before falling back to `PATH`, so project-local tools work without changing the launch environment. If no configured formatter is installed, formatting is skipped silently. For Python, if Ruff reports an inconsistent unindent, OW will correct a single one-space indentation outlier between adjacent assignments when the intended indentation is unambiguous, then retry formatting. Other syntax errors are reported without changing the buffer. Formatting has a 1500 ms timeout; if an installed formatter fails or times out, OW reports the issue and saves the unformatted buffer.
+
 ## Known limitations
 
 - Vim macro recording/playback (`q{register}` / `@{register}`) is intentionally not implemented; `q` is not bound to macros.

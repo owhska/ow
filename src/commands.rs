@@ -608,18 +608,33 @@ impl Editor {
     fn save_some(&mut self) {
         let mut n = 0;
         let mut errs = 0;
+        let mut warnings = Vec::new();
         for i in 0..self.bufs.len() {
-            let b = &mut self.bufs[i];
-            if b.kind == BufKind::File && b.modified && b.path.is_some() {
-                if b.save(None).is_ok() {
-                    n += 1;
-                } else {
-                    errs += 1;
+            if self.bufs[i].kind == BufKind::File && self.bufs[i].modified && self.bufs[i].path.is_some() {
+                match self.save_buffer_at(i, None) {
+                    Ok((_, path, warning)) => {
+                        n += 1;
+                        if let Some(warning) = warning {
+                            warnings.push(format!("{}: {warning}", path.display()));
+                        }
+                    }
+                    Err(error) => {
+                        errs += 1;
+                        warnings.push(format!("{}: save failed ({error})", self.bufs[i].name));
+                    }
                 }
             }
         }
         self.refresh_git_info();
-        self.say(if errs > 0 { format!("Saved {n} buffer(s), {errs} failed") } else { format!("Saved {n} buffer(s)") });
+        let mut message = if errs > 0 {
+            format!("Saved {n} buffer(s), {errs} failed")
+        } else {
+            format!("Saved {n} buffer(s)")
+        };
+        if !warnings.is_empty() {
+            message.push_str(&format!("; {}", warnings.join("; ")));
+        }
+        self.say(message);
     }
 
     fn buffer_choices(&self) -> Vec<String> {
@@ -1096,6 +1111,22 @@ impl Editor {
     fn set_theme_cmd(&mut self) {
         self.start_prompt(Prompt::new("Theme: ", PKind::SetTheme, Some(crate::syntax::theme_names())));
     }
+
+    fn toggle_format_on_save(&mut self) {
+        match crate::formatting::format_on_save_enabled() {
+            Ok(enabled) => {
+                let new_value = !enabled;
+                match crate::formatting::set_format_on_save_enabled(new_value) {
+                    Ok(()) => self.say(format!(
+                        "Automatic formatting on save {}",
+                        if new_value { "enabled" } else { "disabled" }
+                    )),
+                    Err(error) => self.say(format!("Could not update format-on-save: {error}")),
+                }
+            }
+            Err(error) => self.say(format!("Could not read format-on-save: {error}")),
+        }
+    }
 }
 
 const M_X_HIDDEN: &[&str] = &[
@@ -1311,6 +1342,7 @@ pub static COMMANDS: &[(&str, Cmd)] = &[
     ("describe-bindings", |e| e.describe_bindings()),
     ("set-language", |e| e.set_language_cmd()),
     ("set-theme", |e| e.set_theme_cmd()),
+    ("toggle-format-on-save", |e| e.toggle_format_on_save()),
     ("toggle-line-numbers", |e| {
         e.line_numbers = !e.line_numbers;
         let s = if e.line_numbers { "on" } else { "off" };

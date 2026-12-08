@@ -1935,22 +1935,71 @@ impl Editor {
         }
     }
 
-    pub fn save_current(&mut self, path: Option<PathBuf>) {
-        let (n, name) = {
-            let b = self.buf_mut();
-            let res = b.save(path.as_deref());
-            match res {
-                Ok(()) => (Ok(b.line_count()), b.path.clone()),
-                Err(e) => (Err(e.to_string()), None),
+    fn save_buffer_at(
+        &mut self,
+        index: usize,
+        path: Option<PathBuf>,
+    ) -> Result<(usize, PathBuf, Option<String>), String> {
+        let target = path
+            .clone()
+            .or_else(|| self.bufs[index].path.clone());
+        let mut format_warning = None;
+        if self.bufs[index].kind == BufKind::File {
+            match crate::formatting::format_on_save_enabled() {
+                Ok(true) => {
+                    if let Some(target) = target {
+                        match crate::formatting::format_for_save(&target, &self.bufs[index].text()) {
+                            Ok(Some(formatted)) => {
+                                let output = formatted.text.replace("\r\n", "\n");
+                                let body = output.strip_suffix('\n').unwrap_or(&output);
+                                let buffer = &mut self.bufs[index];
+                                let existing = buffer.text();
+                                let existing_body = existing.strip_suffix('\n').unwrap_or(&existing);
+                                if body != existing_body {
+                                    let cursor = buffer.cursor;
+                                    let mark = buffer.mark;
+                                    buffer.replace(Pos::default(), buffer.end(), body);
+                                    buffer.cursor = buffer.clamp(cursor);
+                                    buffer.mark = mark.map(|position| buffer.clamp(position));
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                format_warning = Some(format!(
+                                    "formatting skipped; saved without formatting ({error})"
+                                ));
+                            }
+                        }
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    format_warning = Some(format!(
+                        "formatting preference unreadable; saved without formatting ({error})"
+                    ));
+                }
             }
-        };
-        match n {
-            Ok(n) => {
-                self.say(format!("Wrote {} ({n} lines)", name.map(|p| p.display().to_string()).unwrap_or_default()));
-                self.buf_mut().git_marks_version = u64::MAX;
+        }
+
+        let buffer = &mut self.bufs[index];
+        buffer.save(path.as_deref()).map_err(|error| error.to_string())?;
+        let line_count = buffer.line_count();
+        let path = buffer.path.clone().unwrap_or_default();
+        buffer.git_marks_version = u64::MAX;
+        Ok((line_count, path, format_warning))
+    }
+
+    pub fn save_current(&mut self, path: Option<PathBuf>) {
+        match self.save_buffer_at(self.cur, path) {
+            Ok((line_count, path, format_warning)) => {
+                let message = format!("Wrote {} ({line_count} lines)", path.display());
+                self.say(match format_warning {
+                    Some(warning) => format!("{message}; {warning}"),
+                    None => message,
+                });
                 self.refresh_git_info();
             }
-            Err(e) => self.say(format!("Save failed: {e}")),
+            Err(error) => self.say(format!("Save failed: {error}")),
         }
     }
 
