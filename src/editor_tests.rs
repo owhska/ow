@@ -600,6 +600,18 @@ fn read_only_special_buffer() {
     let mut e = editor_in(&dir);
     keys(&mut e, "C-h b");
     assert_eq!(e.buf().kind, BufKind::Help);
+    assert!(e.buf().lines.iter().any(|line| line == "SQL QUERY BUFFER"));
+    assert!(e
+        .buf()
+        .lines
+        .iter()
+        .any(|line| line.contains("SQL keyword and database-table completions")));
+    assert!(e.buf().lines.iter().any(|line| line == "HTTP REQUEST BUFFER"));
+    assert!(e
+        .buf()
+        .lines
+        .iter()
+        .any(|line| line.contains("in-memory Bearer token")));
     let before = e.buf().lines.clone();
     keys(&mut e, "x");
     assert_eq!(e.buf().lines, before);

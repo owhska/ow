@@ -1676,6 +1676,7 @@ dependencies = [
  "syntect",
  "unicode-width",
  "ureq",
+ "url",
  "vt100",
  "webpki-roots 0.26.11",
 ]

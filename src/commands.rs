@@ -1051,6 +1051,19 @@ impl Editor {
         t.push_str("  ]c / [c             next / previous merge-conflict marker\n");
         t.push_str("  SPC g C / SPC g T   resolve current conflict: keep ours / theirs\n\n");
 
+        t.push_str("SQL QUERY BUFFER\n");
+        t.push_str("  TAB / S-TAB         cycle SQL keyword and database-table completions\n");
+        t.push_str("  M-RET / C-c C-r     execute statement under cursor / selected SQL\n");
+        t.push_str("  M-x sql-command     open a database query buffer\n");
+        t.push_str("  M-x sql-refresh-schema reload table-name completions\n");
+        t.push_str("  M-x sql-stop        cancel the active query\n\n");
+
+        t.push_str("HTTP REQUEST BUFFER\n");
+        t.push_str("  M-RET / C-c C-r     send the current request\n");
+        t.push_str("  M-x http-command    open a request buffer\n");
+        t.push_str("  M-x http-send       send the current request\n");
+        t.push_str("  M-x http-set-token  set a masked, in-memory Bearer token (empty clears)\n\n");
+
         t.push_str("EMACS-STYLE COMMANDS (non-navigation)\n");
         t.push_str("  These Ctrl/Alt bindings remain available outside Vim motions.\n\n");
         for (c, ks) in &by_cmd {
@@ -1351,6 +1364,9 @@ pub static COMMANDS: &[(&str, Cmd)] = &[
     ("sql-execute", |e| e.execute_sql_query()),
     ("sql-refresh-schema", |e| e.sql_refresh_schema_cmd()),
     ("sql-stop", |e| e.sql_stop_cmd()),
+    ("http-command", |e| e.http_command()),
+    ("http-send", |e| e.http_send_cmd()),
+    ("http-set-token", |e| e.http_set_token_cmd()),
     ("toggle-format-on-save", |e| e.toggle_format_on_save()),
     ("toggle-line-numbers", |e| {
         e.line_numbers = !e.line_numbers;

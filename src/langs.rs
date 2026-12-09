@@ -399,6 +399,17 @@ pub fn completion_words(name: &str) -> Vec<&'static str> {
 
     // Specific built-ins migration for Python, Rust, JS, Go, C, C++
     let extra_builtins: &[&str] = match name.to_ascii_lowercase().as_str() {
+        "sql" => &[
+            "SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE",
+            "CREATE", "ALTER", "DROP", "TRUNCATE", "TABLE", "DATABASE", "SCHEMA", "INDEX",
+            "VIEW", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS", "ON", "USING",
+            "GROUP", "BY", "HAVING", "ORDER", "ASC", "DESC", "LIMIT", "OFFSET", "DISTINCT",
+            "AS", "AND", "OR", "NOT", "NULL", "IS", "IN", "BETWEEN", "LIKE", "ILIKE", "EXISTS",
+            "UNION", "ALL", "CASE", "WHEN", "THEN", "ELSE", "END", "WITH", "RECURSIVE",
+            "PRIMARY", "KEY", "FOREIGN", "REFERENCES", "UNIQUE", "CHECK", "DEFAULT",
+            "CONSTRAINT", "BEGIN", "COMMIT", "ROLLBACK", "RETURNING", "EXPLAIN", "ANALYZE",
+            "COUNT", "SUM", "AVG", "MIN", "MAX", "COALESCE", "CAST",
+        ],
         "python" => &[
             "abs", "all", "and", "any", "as", "assert", "async", "await", "bin", "bool",
             "break", "bytearray", "bytes", "callable", "class", "classmethod", "chr", "compile",

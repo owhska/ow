@@ -6,7 +6,7 @@ use crate::syntax::Highlighter;
 use crate::terminal::EmbeddedTerminal;
 use ratatui::crossterm::event::KeyEvent;
 use std::collections::{HashMap, HashSet};
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -23,6 +23,7 @@ pub enum PKind {
     AiModel,
     AiApiKey,
     SqlDatabase,
+    HttpToken,
     WriteFile,
     Switch,
     Kill,
@@ -68,6 +69,19 @@ struct PendingSqlQuery {
     vim_mode: VimMode,
     cancel: mpsc::Sender<()>,
     receiver: Receiver<Result<String, String>>,
+}
+
+struct PendingHttpRequest {
+    request_buffer_name: String,
+    vim_mode: VimMode,
+    receiver: Receiver<Result<String, String>>,
+}
+
+struct HttpRequestSpec {
+    method: String,
+    url: String,
+    headers: Vec<(String, String)>,
+    body: String,
 }
 
 struct PendingSqlSchema {
@@ -127,7 +141,7 @@ impl Prompt {
     }
 
     pub fn display_input(&self) -> String {
-        if matches!(self.kind, PKind::AiApiKey) {
+        if matches!(self.kind, PKind::AiApiKey | PKind::HttpToken) {
             "*".repeat(self.input.chars().count())
         } else {
             self.input.clone()
@@ -717,6 +731,8 @@ pub struct Editor {
     ai_pending_since: Option<Instant>,
     ai_request: Option<PendingAiCompletion>,
     sql_request: Option<PendingSqlQuery>,
+    http_request: Option<PendingHttpRequest>,
+    http_bearer_token: Option<String>,
     sql_schema_tables: HashMap<String, Vec<String>>,
     pending_sql_schemas: Vec<PendingSqlSchema>,
     pub auto_pair: bool,
@@ -847,6 +863,8 @@ impl Editor {
             ai_pending_since: None,
             ai_request: None,
             sql_request: None,
+            http_request: None,
+            http_bearer_token: None,
             sql_schema_tables: HashMap::new(),
             pending_sql_schemas: Vec::new(),
             auto_pair: true,
@@ -1125,6 +1143,335 @@ impl Editor {
         ));
     }
 
+    pub(crate) fn http_command(&mut self) {
+        let base_name = "*HTTP Request*";
+        let mut name = base_name.to_string();
+        let mut suffix = 2;
+        while self.bufs.iter().any(|buffer| buffer.name == name) {
+            name = format!("{base_name} <{suffix}>");
+            suffix += 1;
+        }
+        let mut buffer = Buffer::new(&name);
+        buffer.http_request = true;
+        buffer.set_text("GET https://example.com/\nAccept: application/json\n\n");
+        self.bufs.push(buffer);
+        self.switch_to(self.bufs.len() - 1);
+        self.vim_mode = VimMode::Insert;
+        self.say("HTTP request buffer; M-RET sends, M-x http-set-token sets an in-memory Bearer token");
+    }
+
+    pub(crate) fn http_set_token_cmd(&mut self) {
+        self.start_prompt(Prompt::new(
+            "Bearer token (empty clears): ",
+            PKind::HttpToken,
+            None,
+        ));
+    }
+
+    fn http_token_entered(&mut self, value: &str) {
+        let token = value.trim();
+        if token.is_empty() {
+            self.http_bearer_token = None;
+            self.say("HTTP Bearer token cleared");
+        } else {
+            self.http_bearer_token = Some(token.to_string());
+            self.say("HTTP Bearer token stored in memory for this session");
+        }
+    }
+
+    pub(crate) fn http_send_cmd(&mut self) {
+        self.execute_http_request();
+    }
+
+    fn execute_http_request(&mut self) {
+        if self.http_request.is_some() {
+            self.say("An HTTP request is already running");
+            return;
+        }
+        if !self.buf().http_request {
+            self.say("Not in an HTTP request buffer");
+            return;
+        }
+        let request = match Self::parse_http_request(&self.buf().text()) {
+            Ok(request) => request,
+            Err(error) => {
+                self.say(format!("Invalid HTTP request: {error}"));
+                return;
+            }
+        };
+        let request_buffer_name = self.buf().name.clone();
+        let vim_mode = self.vim_mode;
+        let token = self.http_bearer_token.clone();
+        let (sender, receiver) = mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .name("ow-http-request".into())
+            .spawn(move || {
+                let _ = sender.send(Self::perform_http_request(request, token));
+            });
+        if let Err(error) = worker {
+            self.say(format!("Could not start HTTP request: {error}"));
+            return;
+        }
+        self.http_request = Some(PendingHttpRequest {
+            request_buffer_name,
+            vim_mode,
+            receiver,
+        });
+        self.say("Sending HTTP request...");
+    }
+
+    fn parse_http_request(text: &str) -> Result<HttpRequestSpec, String> {
+        let normalized = text.replace("\r\n", "\n");
+        let (head, body) = normalized.split_once("\n\n").unwrap_or((&normalized, ""));
+        let mut lines = head.lines();
+        let request_line = lines
+            .next()
+            .ok_or_else(|| "expected METHOD URL on the first line".to_string())?;
+        let mut parts = request_line.split_whitespace();
+        let method = parts
+            .next()
+            .ok_or_else(|| "expected an HTTP method".to_string())?
+            .to_ascii_uppercase();
+        let url = parts
+            .next()
+            .ok_or_else(|| "expected a URL after the method".to_string())?
+            .to_string();
+        if parts.next().is_some() {
+            return Err("use only METHOD URL on the first line".into());
+        }
+        if !matches!(
+            method.as_str(),
+            "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+        ) {
+            return Err(format!("unsupported HTTP method {method}"));
+        }
+        if !(url.starts_with("http://") || url.starts_with("https://"))
+            || url.chars().any(char::is_whitespace)
+        {
+            return Err("URL must start with http:// or https:// and contain no spaces".into());
+        }
+        let parsed_url =
+            url::Url::parse(&url).map_err(|error| format!("Invalid request URL: {error}"))?;
+        if parsed_url.host_str().is_none()
+            || !parsed_url.username().is_empty()
+            || parsed_url.password().is_some()
+        {
+            return Err("URL must have a host and cannot contain embedded credentials".into());
+        }
+
+        let mut headers = Vec::new();
+        for line in lines {
+            let (name, value) = line
+                .split_once(':')
+                .ok_or_else(|| format!("invalid header line: {line}"))?;
+            let name = name.trim();
+            let value = value.trim();
+            if name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+                || value.contains(['\r', '\n'])
+            {
+                return Err(format!("invalid HTTP header: {line}"));
+            }
+            headers.push((name.to_string(), value.to_string()));
+        }
+
+        Ok(HttpRequestSpec {
+            method,
+            url,
+            headers,
+            body: body.to_string(),
+        })
+    }
+
+    fn perform_http_request(
+        request: HttpRequestSpec,
+        bearer_token: Option<String>,
+    ) -> Result<String, String> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(30))
+            .redirects(0)
+            .build();
+        const MAX_REDIRECTS: usize = 8;
+        const MAX_RESPONSE_BYTES: u64 = 2 * 1024 * 1024;
+
+        let mut current_url = url::Url::parse(&request.url)
+            .map_err(|error| format!("Invalid request URL: {error}"))?;
+        let mut method = request.method;
+        let mut headers = request.headers;
+        let mut body = request.body;
+        let mut may_send_bearer_token = true;
+
+        for redirect_count in 0..=MAX_REDIRECTS {
+            let mut http_request = agent.request(&method, current_url.as_str());
+            let has_authorization = headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("authorization"));
+            for (name, value) in &headers {
+                http_request = http_request.set(name, value);
+            }
+            if may_send_bearer_token && !has_authorization {
+                if let Some(token) = bearer_token.as_deref().filter(|token| !token.is_empty()) {
+                    http_request = http_request.set("Authorization", &format!("Bearer {token}"));
+                }
+            }
+            let response = match if body.is_empty() {
+                http_request.call()
+            } else {
+                http_request.send_string(&body)
+            } {
+                Ok(response) => response,
+                Err(ureq::Error::Status(_, response)) => response,
+                Err(ureq::Error::Transport(error)) => {
+                    return Err(format!("HTTP transport failed: {error}"));
+                }
+            };
+
+            let status = response.status();
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                if let Some(location) = response.header("Location") {
+                    if redirect_count == MAX_REDIRECTS {
+                        return Err(format!("Too many HTTP redirects (limit {MAX_REDIRECTS})"));
+                    }
+                    let next_url = current_url
+                        .join(location)
+                        .map_err(|error| format!("Invalid redirect URL: {error}"))?;
+                    if !matches!(next_url.scheme(), "http" | "https")
+                        || next_url.host_str().is_none()
+                        || !next_url.username().is_empty()
+                        || next_url.password().is_some()
+                    {
+                        return Err("Redirect must target an HTTP(S) URL without embedded credentials".into());
+                    }
+                    let same_origin = current_url.scheme() == next_url.scheme()
+                        && current_url.host_str() == next_url.host_str()
+                        && current_url.port_or_known_default() == next_url.port_or_known_default();
+                    if !same_origin {
+                        may_send_bearer_token = false;
+                        headers.retain(|(name, _)| {
+                            !matches!(
+                                name.to_ascii_lowercase().as_str(),
+                                "authorization" | "cookie" | "proxy-authorization"
+                            )
+                        });
+                    }
+                    if status == 303
+                        || (matches!(status, 301 | 302) && method != "GET" && method != "HEAD")
+                    {
+                        method = "GET".into();
+                        body.clear();
+                        headers.retain(|(name, _)| {
+                            !matches!(
+                                name.to_ascii_lowercase().as_str(),
+                                "content-type" | "content-length" | "transfer-encoding"
+                            )
+                        });
+                    }
+                    current_url = next_url;
+                    continue;
+                }
+            }
+
+            let mut output = format!("HTTP {} {}\n", status, response.status_text());
+            for name in response.headers_names() {
+                if let Some(value) = response.header(&name) {
+                    output.push_str(&format!("{name}: {value}\n"));
+                }
+            }
+            output.push_str("\n");
+            let mut reader = response.into_reader().take(MAX_RESPONSE_BYTES + 1);
+            let mut bytes = Vec::new();
+            reader
+                .read_to_end(&mut bytes)
+                .map_err(|error| format!("Could not read HTTP response: {error}"))?;
+            let truncated = bytes.len() as u64 > MAX_RESPONSE_BYTES;
+            bytes.truncate(MAX_RESPONSE_BYTES as usize);
+            let body = String::from_utf8_lossy(&bytes);
+            output.push_str(&format_http_response_body(&body));
+            if truncated {
+                output.push_str("\n\n[Response body truncated at 2 MiB]");
+            }
+            return Ok(output);
+        }
+        Err("Too many HTTP redirects".into())
+    }
+
+    fn poll_http_request(&mut self) -> bool {
+        let result = match self.http_request.as_ref() {
+            Some(pending) => match pending.receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => {
+                    Some(Err("HTTP request worker stopped unexpectedly".into()))
+                }
+            },
+            None => return false,
+        };
+        let Some(result) = result else {
+            return false;
+        };
+        let Some(pending) = self.http_request.take() else {
+            return false;
+        };
+        match result {
+            Ok(output) => self.show_http_response(
+                &pending.request_buffer_name,
+                &output,
+                pending.vim_mode,
+            ),
+            Err(error) => self.say(format!("HTTP request failed: {error}")),
+        }
+        true
+    }
+
+    fn show_http_response(
+        &mut self,
+        request_buffer_name: &str,
+        output: &str,
+        vim_mode: VimMode,
+    ) {
+        let result_name = "*HTTP Response*";
+        let request_window = self
+            .bufs
+            .iter()
+            .position(|buffer| buffer.name == request_buffer_name)
+            .and_then(|index| {
+                self.windows
+                    .iter()
+                    .find(|window| window.buf_idx == index)
+                    .map(|window| window.id)
+            });
+        let result_window = self
+            .bufs
+            .iter()
+            .position(|buffer| buffer.name == result_name && buffer.kind == BufKind::List)
+            .and_then(|index| {
+                self.windows
+                    .iter()
+                    .find(|window| window.buf_idx == index)
+                    .map(|window| window.id)
+            });
+        if let Some(window) = result_window {
+            self.set_active_window(window);
+        } else {
+            if let Some(window) = request_window {
+                self.set_active_window(window);
+            }
+            self.split_window_below();
+            self.set_active_window(self.next_win_id - 1);
+        }
+        self.open_special(result_name, BufKind::List, output, Vec::new(), false);
+        self.buf_mut().read_only = true;
+        if let Some(window) = request_window {
+            self.set_active_window(window);
+            self.vim_mode = vim_mode;
+        } else {
+            self.vim_mode = VimMode::Normal;
+        }
+        self.say("HTTP response received");
+    }
+
     fn start_sql_schema_load(&mut self, server_id: String, server: crate::mcp::McpServerConfig) {
         if self
             .pending_sql_schemas
@@ -1152,6 +1499,10 @@ impl Editor {
     }
 
     fn execute_sql_query(&mut self) {
+        if self.buf().http_request {
+            self.execute_http_request();
+            return;
+        }
         if self.sql_request.is_some() {
             self.say("A SQL query is already running");
             return;
@@ -3040,6 +3391,7 @@ impl Editor {
         redraw |= self.poll_file_loads();
         redraw |= self.poll_ai_completion();
         redraw |= self.poll_sql_query();
+        redraw |= self.poll_http_request();
         redraw |= self.poll_sql_schemas();
         redraw |= self.poll_git_operation();
         redraw |= self.update_git_operation_status();
@@ -3171,7 +3523,7 @@ impl Editor {
         }
         if matches!(self.mode, Mode::Normal)
             && matches!(key_name.as_str(), "M-RET" | "C-M-RET" | "C-RET")
-            && self.buf().sql_server.is_some()
+            && (self.buf().sql_server.is_some() || self.buf().http_request)
         {
             self.execute_sql_query();
             return;
@@ -3316,7 +3668,13 @@ impl Editor {
         }
 
         for word in crate::langs::completion_words(&self.buf().hl.name) {
-            if word.starts_with(&prefix) && word != prefix.as_str() {
+            let matches_prefix = if current_language.eq_ignore_ascii_case("SQL") {
+                word.to_ascii_lowercase()
+                    .starts_with(&prefix.to_ascii_lowercase())
+            } else {
+                word.starts_with(&prefix)
+            };
+            if matches_prefix && word != prefix.as_str() {
                 scores.entry(word.to_string()).or_insert(100);
             }
         }
@@ -4343,6 +4701,7 @@ impl Editor {
             PKind::AiModel => self.ai_model_selected(value.trim()),
             PKind::AiApiKey => self.ai_api_key_entered(&value),
             PKind::SqlDatabase => self.sql_database_selected(value.trim()),
+            PKind::HttpToken => self.http_token_entered(&value),
             PKind::DiredCreate(dir) => {
                 let input = value.trim();
                 if input.is_empty() {
@@ -4956,6 +5315,15 @@ fn collect_completion_words(text: &str, words: &mut HashMap<String, usize>) {
     }
 }
 
+fn format_http_response_body(body: &str) -> String {
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(body) {
+        if let Ok(pretty) = serde_json::to_string_pretty(&json) {
+            return pretty;
+        }
+    }
+    body.to_string()
+}
+
 fn is_completion_source(path: &str) -> bool {
     let extension = Path::new(path)
         .extension()
@@ -5043,15 +5411,191 @@ mod ai_completion_tests {
 mod sql_editor_tests {
     use super::*;
     use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
 
     fn editor_with_sql_buffer() -> Editor {
         let mut editor = Editor::new();
         let mut query = Buffer::new("*SQL: test-db*");
         query.sql_server = Some("test-db".into());
+        query.hl = Highlighter::by_name("SQL").unwrap_or_else(Highlighter::plain);
         editor.bufs.push(query);
         editor.switch_to(1);
         editor.vim_mode = VimMode::Insert;
         editor
+    }
+
+    #[test]
+    fn http_request_sends_bearer_token_and_shows_response() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut headers = String::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                headers.push_str(&line);
+            }
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    line.split_once(':')
+                        .filter(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                        .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+                })
+                .unwrap_or(0);
+            let mut body = vec![0; content_length];
+            reader.read_exact(&mut body).unwrap();
+            assert!(headers
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case("authorization: Bearer test-token")));
+            assert!(headers.starts_with("POST /items HTTP/1.1"));
+            assert_eq!(body, br#"{"name":"test"}"#);
+            stream
+                .write_all(
+                    b"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}",
+                )
+                .unwrap();
+        });
+
+        let mut editor = Editor::new();
+        editor.http_command();
+        editor.buf_mut().set_text(&format!(
+            "POST http://{address}/items\nContent-Type: application/json\n\n{{\"name\":\"test\"}}"
+        ));
+        editor.http_bearer_token = Some("test-token".into());
+        editor.vim_mode = VimMode::Normal;
+        editor.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while editor.http_request.is_some() && Instant::now() < deadline {
+            editor.poll_http_request();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        server.join().unwrap();
+
+        let response = editor
+            .bufs
+            .iter()
+            .find(|buffer| buffer.name == "*HTTP Response*")
+            .unwrap();
+        assert!(response.text().contains("HTTP 201 Created"));
+        assert!(response.text().contains("{\n  \"ok\": true\n}"));
+        assert_eq!(editor.buf().name, "*HTTP Request*");
+    }
+
+    #[test]
+    fn http_token_prompt_masks_input() {
+        let prompt = Prompt::new("Bearer token: ", PKind::HttpToken, None).with_input("secret");
+
+        assert_eq!(prompt.display_input(), "******");
+    }
+
+    #[test]
+    fn http_request_follows_relative_redirects_with_bearer_auth() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for (path, response) in [
+                (
+                    "/redirect",
+                    b"HTTP/1.1 301 Moved Permanently\r\nLocation: /final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".as_slice(),
+                ),
+                (
+                    "/final",
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".as_slice(),
+                ),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut headers = String::new();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                    headers.push_str(&line);
+                }
+                assert!(headers.starts_with(&format!("GET {path} HTTP/1.1")));
+                assert!(headers.lines().any(|line| {
+                    line.eq_ignore_ascii_case("authorization: Bearer test-token")
+                }));
+                stream.write_all(response).unwrap();
+            }
+        });
+        let request = Editor::parse_http_request(&format!("GET http://{address}/redirect")).unwrap();
+
+        let response =
+            Editor::perform_http_request(request, Some("test-token".into())).unwrap();
+        server.join().unwrap();
+
+        assert!(response.starts_with("HTTP 200 OK"));
+        assert!(response.ends_with("ok"));
+    }
+
+    #[test]
+    fn http_redirect_does_not_forward_bearer_token_to_another_origin() {
+        let destination = TcpListener::bind("127.0.0.1:0").unwrap();
+        let destination_address = destination.local_addr().unwrap();
+        let destination_server = std::thread::spawn(move || {
+            let (mut stream, _) = destination.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut headers = String::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                headers.push_str(&line);
+            }
+            assert!(!headers
+                .to_ascii_lowercase()
+                .contains("authorization: bearer"));
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                )
+                .unwrap();
+        });
+
+        let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin_address = origin.local_addr().unwrap();
+        let origin_server = std::thread::spawn(move || {
+            let (mut stream, _) = origin.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut headers = String::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                headers.push_str(&line);
+            }
+            assert!(headers
+                .to_ascii_lowercase()
+                .contains("authorization: bearer test-token"));
+            let response = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{destination_address}/final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+        let request =
+            Editor::parse_http_request(&format!("GET http://{origin_address}/redirect")).unwrap();
+
+        let response =
+            Editor::perform_http_request(request, Some("test-token".into())).unwrap();
+        origin_server.join().unwrap();
+        destination_server.join().unwrap();
+
+        assert!(response.starts_with("HTTP 200 OK"));
     }
 
     #[test]
@@ -5122,6 +5666,35 @@ mod sql_editor_tests {
                 .items
                 .contains(&"api_requerimentos".to_string())
         );
+    }
+
+    #[test]
+    fn sql_completion_includes_basic_sql_keywords() {
+        let mut editor = editor_with_sql_buffer();
+
+        for (prefix, expected) in [
+            ("sel", "SELECT"),
+            ("INS", "INSERT"),
+            ("upd", "UPDATE"),
+            ("del", "DELETE"),
+            ("whe", "WHERE"),
+            ("JOI", "JOIN"),
+            ("ord", "ORDER"),
+            ("GRO", "GROUP"),
+            ("cre", "CREATE"),
+        ] {
+            editor.buf_mut().set_text(prefix);
+            let end = editor.buf().end();
+            editor.buf_mut().cursor = end;
+
+            editor.update_completion();
+
+            assert!(
+                editor.completion.items.iter().any(|item| item == expected),
+                "{expected} missing for {prefix}: {:?}",
+                editor.completion.items
+            );
+        }
     }
 
     #[test]

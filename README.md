@@ -81,9 +81,23 @@ Add an `mcp` object alongside `provider` in `~/.config/ow/ow.json` (or `$XDG_CON
 }
 ```
 
-Run `M-x sql-command`, choose an enabled database, and type SQL in the new buffer. OW asynchronously loads table names from `information_schema.tables` and offers them as completion candidates alongside its local SQL suggestions; start typing a table name and use `TAB` to accept a suggestion. Run `M-x sql-refresh-schema` to reload names after schema changes. `M-RET` (Alt+Enter) executes the SQL statement under the cursor, or the selected text when a selection is active. `C-c C-r` is an alternative for terminals that don't distinguish modified Enter keys. Run `M-x sql-stop` to cancel an active query; this terminates its local MCP process, which OW will restart for the next query. The database driver may not be able to roll back work already started on the server. The result opens in a pane below as a table, with the selected database and table references inferred from the SQL at the top; the query buffer's current Vim mode is preserved. OW enables the Kitty keyboard protocol where supported so modified Enter keys can be distinguished. OW reuses a local MCP process for the editor session, uses its `query` tool with the SQL text, and waits up to 30 seconds for each MCP response. Table output displays at most 200 rows and 20 columns.
+Run `M-x sql-command`, choose an enabled database, and type SQL in the new buffer. OW offers common SQL keywords as completion candidates and asynchronously loads table names from `information_schema.tables`; start typing a keyword or table name and use `TAB` to accept a suggestion. Run `M-x sql-refresh-schema` to reload names after schema changes. `M-RET` (Alt+Enter) executes the SQL statement under the cursor, or the selected text when a selection is active. `C-c C-r` is an alternative for terminals that don't distinguish modified Enter keys. Run `M-x sql-stop` to cancel an active query; this terminates its local MCP process, which OW will restart for the next query. The database driver may not be able to roll back work already started on the server. The result opens in a pane below as a table, with the selected database and table references inferred from the SQL at the top; the query buffer's current Vim mode is preserved. OW enables the Kitty keyboard protocol where supported so modified Enter keys can be distinguished. OW reuses a local MCP process for the editor session, uses its `query` tool with the SQL text, and waits up to 30 seconds for each MCP response. Table output displays at most 200 rows and 20 columns.
 
 The connection string is stored in the config and passed to the configured process as a command-line argument. Protect the file with restrictive permissions (for example, `chmod 600 ~/.config/ow/ow.json`) and use a database account with only the permissions needed. OW sends the SQL as written; only configure MCP servers and databases you trust.
+
+## HTTP requests
+
+Run `M-x http-command` to open an editable request buffer. Put the method and URL on the first line, headers on following lines, then a blank line and an optional body:
+
+```http
+POST https://api.example.com/v1/items
+Content-Type: application/json
+Accept: application/json
+
+{"name":"example"}
+```
+
+`M-RET` or `M-x http-send` sends the request; the status, response headers and body appear in a response pane. Valid JSON response bodies are pretty-printed; other bodies are shown as received. Supported methods are `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` and `OPTIONS`. Run `M-x http-set-token` to enter a Bearer token; OW masks it while typing, applies it as `Authorization: Bearer ...` unless the request already has an `Authorization` header, and keeps it only in memory for the current session. Enter an empty token to clear it. Redirects (including relative `Location` paths) are followed up to eight times; authentication and cookie headers are removed when the redirect changes origin. Requests have a 30-second timeout, and response bodies are limited to 2 MiB.
 
 ## Emacs core
 
