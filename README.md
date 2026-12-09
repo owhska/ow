@@ -347,7 +347,7 @@ The gutter updates live while editing.
 
 Project file search falls back to a directory walk outside Git repositories.
 
-Project find-file shows a centered Telescope-style popup with its input at the top; type to fuzzy-filter and use arrow keys / `RET` to open a file. Project grep keeps its first query prompt at the bottom, then opens matching results in a centered popup with the filter input at the top and the matched text highlighted; type to narrow results, use arrows and `RET` to visit a match, or `ESC` to return to the current buffer. Grep matches remain available to `M-g n` / `M-g p`.
+Project find-file shows a centered Telescope-style popup with its input at the top; type to fuzzy-filter and use arrow keys / `RET` to open a file. Project grep keeps its first query prompt at the bottom, then opens a popup with matching file and line entries on the left and a preview pane on the right, showing up to twelve lines before and after the selected match. Type to narrow results, use arrows and `RET` to visit a match, or `ESC` to return to the current buffer. Grep scans files in parallel (up to 8 workers) and stops once it has enough matches; results remain available to `M-g n` / `M-g p`.
 
 Other choice-based prompts, including buffer switching, recent files and themes, use the same centered popup. The `:` and `M-x` command inputs remain at the bottom.
 

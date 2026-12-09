@@ -704,12 +704,16 @@ impl Editor {
         root: &Path,
         files: &[String],
         re: &regex::Regex,
-    ) -> Vec<(String, Vec<(usize, String, usize, usize)>)> {
+        total_matches: &std::sync::atomic::AtomicUsize,
+    ) -> Vec<(String, Vec<(usize, String, usize, usize, Vec<(usize, String)>)>)> {
+        use std::sync::atomic::Ordering;
         use std::io::Read;
 
         let mut results = Vec::new();
-        let mut match_count = 0;
-        'files: for file in files {
+        for file in files {
+            if total_matches.load(Ordering::Relaxed) >= 3000 {
+                break;
+            }
             let path = root.join(file);
             let Ok(mut handle) = std::fs::File::open(&path) else { continue };
             let Ok(metadata) = handle.metadata() else { continue };
@@ -721,9 +725,16 @@ impl Editor {
                 continue;
             }
             let text = String::from_utf8_lossy(&bytes);
+            let source_lines: Vec<&str> = text.lines().collect();
             let mut hits = Vec::new();
-            for (line, content) in text.lines().enumerate() {
+            for (line, content) in source_lines.iter().enumerate() {
+                if total_matches.load(Ordering::Relaxed) >= 3000 {
+                    break;
+                }
                 if let Some(found) = re.find(content) {
+                    if total_matches.fetch_add(1, Ordering::Relaxed) >= 3000 {
+                        break;
+                    }
                     let trimmed = content.trim();
                     let leading_bytes = content.len() - content.trim_start().len();
                     let leading_chars = content[..leading_bytes].chars().count();
@@ -735,16 +746,27 @@ impl Editor {
                     let shown: String = chars[snippet_start..snippet_end].iter().collect();
                     let match_start = start.saturating_sub(snippet_start);
                     let match_end = end.saturating_sub(snippet_start);
-                    hits.push((line + 1, shown, match_start, match_end));
-                    match_count += 1;
-                    if match_count >= 3000 {
-                        results.push((file.clone(), hits));
-                        break 'files;
-                    }
+                    let preview_start = line.saturating_sub(12);
+                    let preview_end = (line + 13).min(source_lines.len());
+                    let preview = source_lines[preview_start..preview_end]
+                        .iter()
+                        .enumerate()
+                        .map(|(offset, preview_line)| {
+                            let mut text: String = preview_line.chars().take(300).collect();
+                            if preview_line.chars().count() > 300 {
+                                text.push('…');
+                            }
+                            (preview_start + offset + 1, text)
+                        })
+                        .collect();
+                    hits.push((line + 1, shown, match_start, match_end, preview));
                 }
             }
             if !hits.is_empty() {
                 results.push((file.clone(), hits));
+            }
+            if total_matches.load(Ordering::Relaxed) >= 3000 {
+                break;
             }
         }
         results
@@ -762,18 +784,23 @@ impl Editor {
             self.say("Invalid pattern");
             return;
         };
+        use std::sync::atomic::AtomicUsize;
+        let total_matches = AtomicUsize::new(0);
         let worker_count = std::thread::available_parallelism()
             .map(usize::from)
             .unwrap_or(1)
-            .min(4)
+            .min(8)
             .min(files.len().max(1));
         let chunk_size = files.len().div_ceil(worker_count).max(1);
         let result_chunks = std::thread::scope(|scope| {
             let root = &root;
             let re = &re;
+            let total_matches = &total_matches;
             let workers: Vec<_> = files
                 .chunks(chunk_size)
-                .map(|chunk| scope.spawn(move || Self::grep_chunk(root, chunk, re)))
+                .map(|chunk| {
+                    scope.spawn(move || Self::grep_chunk(root, chunk, re, total_matches))
+                })
                 .collect();
             workers
                 .into_iter()
@@ -792,7 +819,7 @@ impl Editor {
                     continue;
                 }
                 nfiles += 1;
-                for (line, shown, match_start, match_end) in hits {
+                for (line, shown, match_start, match_end, preview) in hits {
                     let label = format!("{file}:{line}: {shown}");
                     t.push_str(&format!("{label}\n"));
                     let meta = LineMeta::Grep {
@@ -801,7 +828,7 @@ impl Editor {
                         match_start,
                         match_end,
                     };
-                    popup_entries.push((label, meta.clone()));
+                    popup_entries.push((label, meta.clone(), preview));
                     m.push(meta);
                     count += 1;
                     if count >= 3000 {
@@ -822,7 +849,10 @@ impl Editor {
         let grep_index = self.cur;
         self.bufs[grep_index].cursor = Pos::new(2, 0);
         self.switch_to(previous_buffer);
-        let choices = popup_entries.iter().map(|(label, _)| label.clone()).collect();
+        let choices = popup_entries
+            .iter()
+            .map(|(label, _, _)| label.clone())
+            .collect();
         let label = format!("Grep {count} in {nfiles} files: ");
         self.start_prompt(Prompt::new(
             &label,

@@ -1020,8 +1020,15 @@ fn render_prompt_results_popup(
     if available_height < 4 || area.width < 8 {
         return None;
     }
-    let panel_width = ((area.width as usize * 7 / 10).max(24).min(area.width as usize)) as u16;
-    let panel_height = ((available_height * 6 / 10).max(6).min(available_height)) as u16;
+    let is_grep = matches!(&prompt.kind, PKind::ProjGrepResults { .. });
+    let panel_width = ((area.width as usize * if is_grep { 8 } else { 7 } / 10)
+        .max(24)
+        .min(area.width as usize)) as u16;
+    let panel_height = if is_grep {
+        ((available_height * 7 / 10).max(6).min(available_height)) as u16
+    } else {
+        ((available_height * 6 / 10).max(6).min(available_height)) as u16
+    };
     if panel_height < 4 {
         return None;
     }
@@ -1034,6 +1041,35 @@ fn render_prompt_results_popup(
     let input_style = body_style.add_modifier(Modifier::BOLD);
     let selected_style = menu_selected_style();
     let inner_width = panel_width.saturating_sub(2) as usize;
+    let grep_preview = is_grep && inner_width >= 42;
+    let list_width = if grep_preview {
+        inner_width * 40 / 100
+    } else {
+        inner_width
+    };
+    let preview_width = inner_width.saturating_sub(list_width + 1);
+    let preview_entry = match (&prompt.kind, prompt.matches.get(prompt.sel)) {
+        (PKind::ProjGrepResults { entries, .. }, Some(selected)) => entries
+            .iter()
+            .find(|(label, _, _)| label == selected)
+            .and_then(|(_, meta, lines)| match meta {
+                LineMeta::Grep { path, line, .. } => Some((path.as_str(), *line, lines.as_slice())),
+                _ => None,
+            }),
+        _ => None,
+    };
+    let preview_start = preview_entry
+        .map(|(_, match_line, preview_lines)| {
+            let visible_lines = rows.saturating_sub(1);
+            let match_index = preview_lines
+                .iter()
+                .position(|(line_number, _)| *line_number == match_line)
+                .unwrap_or(0);
+            match_index
+                .saturating_sub(visible_lines / 2)
+                .min(preview_lines.len().saturating_sub(visible_lines))
+        })
+        .unwrap_or(0);
     let top = format!("┌{}┐", "─".repeat(inner_width));
     let bottom = format!("└{}┘", "─".repeat(inner_width));
     let separator = format!("├{}┤", "─".repeat(inner_width));
@@ -1068,56 +1104,63 @@ fn render_prompt_results_popup(
     for row in 0..rows {
         let row_y = y + row as u16 + 3;
         buffer.set_string(x, row_y, "│", border_style);
-        buffer.set_string(x + 1, row_y, " ".repeat(inner_width), body_style);
-        let index = start + row;
-        if index >= count {
-            if count == 0 && row == 0 {
-                buffer.set_string(x + 3, row_y, "No matching results", body_style);
-            }
-            buffer.set_string(x + panel_width - 1, row_y, "│", border_style);
-            continue;
+        buffer.set_string(x + 1, row_y, " ".repeat(list_width), body_style);
+        let preview_divider_x = x + 1 + list_width as u16;
+        if grep_preview {
+            buffer.set_string(preview_divider_x, row_y, "│", border_style);
+            buffer.set_string(
+                preview_divider_x + 1,
+                row_y,
+                " ".repeat(preview_width),
+                body_style,
+            );
         }
-        let style = if index == prompt.sel { selected_style } else { body_style };
-        let text_width = inner_width.saturating_sub(2);
-        let item = truncate_display_width(&prompt.matches[index], text_width);
-        let marker = if index == prompt.sel { "> " } else { "  " };
-        let item_x = x + 3;
-        if let PKind::ProjGrepResults { entries, .. } = &prompt.kind {
-            if let Some((_, LineMeta::Grep { path, line, match_start, match_end })) =
-                entries.iter().find(|(label, _)| label == &prompt.matches[index])
-            {
-                let prefix = format!("{path}:{line}: ");
-                let chars: Vec<char> = item.chars().collect();
-                let start = prefix.chars().count().saturating_add(*match_start);
-                let end = prefix.chars().count().saturating_add(*match_end);
-                if start < end && end <= chars.len() {
-                    let before: String = chars[..start].iter().collect();
-                    let matched: String = chars[start..end].iter().collect();
-                    let after: String = chars[end..].iter().collect();
-                    let matched_width = unicode_width::UnicodeWidthStr::width(matched.as_str()) as u16;
-                    let match_x = item_x.saturating_add(
-                        unicode_width::UnicodeWidthStr::width(before.as_str()) as u16,
-                    );
-                    buffer.set_string(x + 1, row_y, marker, style);
-                    buffer.set_string(item_x, row_y, before, style);
-                    buffer.set_string(
-                        match_x,
-                        row_y,
-                        matched,
-                        Style::default()
-                            .fg(search_fg())
-                            .bg(search_bg())
-                            .add_modifier(Modifier::BOLD),
-                    );
-                    buffer.set_string(match_x + matched_width, row_y, after, style);
+        let index = start + row;
+        if index < count {
+            let style = if index == prompt.sel { selected_style } else { body_style };
+            let text_width = list_width.saturating_sub(2);
+            let item = truncate_display_width(&prompt.matches[index], text_width);
+            let marker = if index == prompt.sel { "> " } else { "  " };
+            if let PKind::ProjGrepResults { entries, .. } = &prompt.kind {
+                if let Some((_, LineMeta::Grep { path, line, .. }, _)) =
+                    entries.iter().find(|(label, _, _)| label == &prompt.matches[index])
+                {
+                    let file_line = truncate_display_width(&format!("{path}:{line}"), text_width);
+                    buffer.set_string(x + 1, row_y, format!("{marker}{file_line}"), style);
                 } else {
                     buffer.set_string(x + 1, row_y, format!("{marker}{item}"), style);
                 }
             } else {
                 buffer.set_string(x + 1, row_y, format!("{marker}{item}"), style);
             }
-        } else {
-            buffer.set_string(x + 1, row_y, format!("{marker}{item}"), style);
+        } else if count == 0 && row == 0 {
+            buffer.set_string(x + 3, row_y, "No matching results", body_style);
+        }
+
+        if grep_preview {
+            let preview_x = preview_divider_x + 1;
+            if let Some((path, match_line, preview_lines)) = preview_entry {
+                if row == 0 {
+                    let path = truncate_display_width(path, preview_width);
+                    buffer.set_string(preview_x, row_y, path, input_style);
+                } else if let Some((line_number, text)) =
+                    preview_lines.get(preview_start + row - 1)
+                {
+                    let selected_line_style = if *line_number == match_line {
+                        Style::default()
+                            .fg(search_fg())
+                            .bg(search_bg())
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        body_style
+                    };
+                    let preview_text = truncate_display_width(
+                        &format!("{line_number:>5} {text}"),
+                        preview_width,
+                    );
+                    buffer.set_string(preview_x, row_y, preview_text, selected_line_style);
+                }
+            }
         }
         buffer.set_string(x + panel_width - 1, row_y, "│", border_style);
     }
@@ -1572,7 +1615,7 @@ mod tests {
     }
 
     #[test]
-    fn grep_results_popup_is_centered_and_highlights_the_match() {
+    fn grep_results_popup_shows_file_list_and_selected_preview() {
         let label = "src/main.rs:12: one needle here".to_string();
         let meta = LineMeta::Grep {
             path: "src/main.rs".into(),
@@ -1584,7 +1627,22 @@ mod tests {
             "Grep results: ",
             PKind::ProjGrepResults {
                 root: ".".into(),
-                entries: vec![(label.clone(), meta)],
+                entries: vec![(
+                    label.clone(),
+                    meta,
+                    (4..=28)
+                        .map(|line| {
+                            let text = if line == 12 {
+                                "one needle here"
+                            } else if line < 16 {
+                                "before"
+                            } else {
+                                "after"
+                            };
+                            (line, text.to_string())
+                        })
+                        .collect(),
+                )],
             },
             Some(vec![label]),
         );
@@ -1593,9 +1651,11 @@ mod tests {
 
         let _ = render_prompt_results_popup(&mut frame, area, 23, &prompt);
 
-        assert_eq!(frame[(12, 5)].symbol(), "┌");
-        assert_eq!(frame[(35, 8)].symbol(), "n");
-        assert_eq!(frame[(35, 8)].style().bg, Some(c(CONST)));
+        assert_eq!(frame[(8, 3)].symbol(), "┌");
+        assert_eq!(frame[(8, 18)].symbol(), "└");
+        assert_eq!(frame[(11, 6)].symbol(), "s");
+        assert_eq!(frame[(34, 6)].symbol(), "s");
+        assert_eq!(frame[(34, 12)].style().bg, Some(search_bg()));
     }
 
     #[test]
@@ -1610,8 +1670,8 @@ mod tests {
         let styles = special_styles(BufKind::Grep, line, Some(&meta)).unwrap();
         let snippet_start = "src/a.rs:12: ".chars().count();
 
-        assert_eq!(styles[snippet_start + 4].bg, Some(c(WARN)));
-        assert_ne!(styles[snippet_start + 3].bg, Some(c(WARN)));
+        assert_eq!(styles[snippet_start + 4].bg, Some(search_bg()));
+        assert_ne!(styles[snippet_start + 3].bg, Some(search_bg()));
     }
 
     #[test]

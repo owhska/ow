@@ -33,7 +33,10 @@ pub enum PKind {
     Run,
     ProjFile,
     ProjGrep,
-    ProjGrepResults { root: PathBuf, entries: Vec<(String, LineMeta)> },
+    ProjGrepResults {
+        root: PathBuf,
+        entries: Vec<(String, LineMeta, Vec<(usize, String)>)>,
+    },
     SelectDirectory,
     QrFrom,
     QrTo(String),
@@ -4272,8 +4275,8 @@ impl Editor {
             PKind::ProjFile => self.project_open(&value),
             PKind::ProjGrep => self.project_grep_now(&value),
             PKind::ProjGrepResults { root, entries } => {
-                if let Some((_, LineMeta::Grep { path, line, .. })) =
-                    entries.iter().find(|(label, _)| label == &value)
+                if let Some((_, LineMeta::Grep { path, line, .. }, _)) =
+                    entries.iter().find(|(label, _, _)| label == &value)
                 {
                     if let Some(grep_index) = self
                         .bufs

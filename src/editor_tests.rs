@@ -609,6 +609,31 @@ fn read_only_special_buffer() {
 }
 
 #[test]
+fn project_grep_preview_includes_twelve_lines_before_and_after_match() {
+    let dir = tmpdir("grep-preview-context");
+    let contents = (0..30)
+        .map(|line| if line == 15 { "targetmarker" } else { "context" })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(dir.join("context.txt"), contents).unwrap();
+    let mut e = editor_in(&dir);
+    keys(&mut e, "C-x p g targetmarker RET");
+    let Mode::Prompt(prompt) = &e.mode else {
+        panic!("grep results should open as a selection popup");
+    };
+    let PKind::ProjGrepResults { entries, .. } = &prompt.kind else {
+        panic!("grep should open project grep results");
+    };
+    let preview = &entries[0].2;
+
+    assert_eq!(preview.len(), 25);
+    assert_eq!(preview.first().unwrap().0, 4);
+    assert_eq!(preview[12].0, 16);
+    assert_eq!(preview.last().unwrap().0, 28);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn git_workflow_through_the_editor() {
     let dir = tmpdir("git");
     let repo = git2::Repository::init(&dir).unwrap();
