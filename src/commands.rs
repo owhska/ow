@@ -1062,6 +1062,7 @@ impl Editor {
         t.push_str("  M-RET / C-c C-r     send the current request\n");
         t.push_str("  M-x http-command    open a request buffer\n");
         t.push_str("  M-x http-send       send the current request\n");
+        t.push_str("  M-x http-stop       cancel the active request\n");
         t.push_str("  M-x http-set-token  set a masked, in-memory Bearer token (empty clears)\n\n");
 
         t.push_str("EMACS-STYLE COMMANDS (non-navigation)\n");
@@ -1366,6 +1367,7 @@ pub static COMMANDS: &[(&str, Cmd)] = &[
     ("sql-stop", |e| e.sql_stop_cmd()),
     ("http-command", |e| e.http_command()),
     ("http-send", |e| e.http_send_cmd()),
+    ("http-stop", |e| e.http_stop_cmd()),
     ("http-set-token", |e| e.http_set_token_cmd()),
     ("toggle-format-on-save", |e| e.toggle_format_on_save()),
     ("toggle-line-numbers", |e| {

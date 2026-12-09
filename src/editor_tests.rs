@@ -611,6 +611,11 @@ fn read_only_special_buffer() {
         .buf()
         .lines
         .iter()
+        .any(|line| line.contains("M-x http-stop")));
+    assert!(e
+        .buf()
+        .lines
+        .iter()
         .any(|line| line.contains("in-memory Bearer token")));
     let before = e.buf().lines.clone();
     keys(&mut e, "x");

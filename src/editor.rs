@@ -9,7 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthChar;
 
@@ -74,6 +76,7 @@ struct PendingSqlQuery {
 struct PendingHttpRequest {
     request_buffer_name: String,
     vim_mode: VimMode,
+    cancel: Arc<AtomicBool>,
     receiver: Receiver<Result<String, String>>,
 }
 
@@ -1183,6 +1186,15 @@ impl Editor {
         self.execute_http_request();
     }
 
+    pub(crate) fn http_stop_cmd(&mut self) {
+        let Some(pending) = self.http_request.as_ref() else {
+            self.say("No HTTP request is running");
+            return;
+        };
+        pending.cancel.store(true, Ordering::Relaxed);
+        self.say("HTTP request cancellation requested");
+    }
+
     fn execute_http_request(&mut self) {
         if self.http_request.is_some() {
             self.say("An HTTP request is already running");
@@ -1202,11 +1214,13 @@ impl Editor {
         let request_buffer_name = self.buf().name.clone();
         let vim_mode = self.vim_mode;
         let token = self.http_bearer_token.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
         let (sender, receiver) = mpsc::channel();
         let worker = std::thread::Builder::new()
             .name("ow-http-request".into())
             .spawn(move || {
-                let _ = sender.send(Self::perform_http_request(request, token));
+                let _ = sender.send(Self::perform_http_request(request, token, worker_cancel));
             });
         if let Err(error) = worker {
             self.say(format!("Could not start HTTP request: {error}"));
@@ -1215,6 +1229,7 @@ impl Editor {
         self.http_request = Some(PendingHttpRequest {
             request_buffer_name,
             vim_mode,
+            cancel,
             receiver,
         });
         self.say("Sending HTTP request...");
@@ -1288,7 +1303,11 @@ impl Editor {
     fn perform_http_request(
         request: HttpRequestSpec,
         bearer_token: Option<String>,
+        cancel: Arc<AtomicBool>,
     ) -> Result<String, String> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("HTTP request cancelled".into());
+        }
         let agent = ureq::AgentBuilder::new()
             .timeout(Duration::from_secs(30))
             .redirects(0)
@@ -1304,6 +1323,9 @@ impl Editor {
         let mut may_send_bearer_token = true;
 
         for redirect_count in 0..=MAX_REDIRECTS {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("HTTP request cancelled".into());
+            }
             let mut http_request = agent.request(&method, current_url.as_str());
             let has_authorization = headers
                 .iter()
@@ -1328,6 +1350,9 @@ impl Editor {
                 }
             };
 
+            if cancel.load(Ordering::Relaxed) {
+                return Err("HTTP request cancelled".into());
+            }
             let status = response.status();
             if matches!(status, 301 | 302 | 303 | 307 | 308) {
                 if let Some(location) = response.header("Location") {
@@ -1382,9 +1407,19 @@ impl Editor {
             output.push_str("\n");
             let mut reader = response.into_reader().take(MAX_RESPONSE_BYTES + 1);
             let mut bytes = Vec::new();
-            reader
-                .read_to_end(&mut bytes)
-                .map_err(|error| format!("Could not read HTTP response: {error}"))?;
+            let mut chunk = [0; 8192];
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("HTTP request cancelled".into());
+                }
+                let read = reader
+                    .read(&mut chunk)
+                    .map_err(|error| format!("Could not read HTTP response: {error}"))?;
+                if read == 0 {
+                    break;
+                }
+                bytes.extend_from_slice(&chunk[..read]);
+            }
             let truncated = bytes.len() as u64 > MAX_RESPONSE_BYTES;
             bytes.truncate(MAX_RESPONSE_BYTES as usize);
             let body = String::from_utf8_lossy(&bytes);
@@ -1420,6 +1455,7 @@ impl Editor {
                 &output,
                 pending.vim_mode,
             ),
+            Err(error) if error == "HTTP request cancelled" => self.say(error),
             Err(error) => self.say(format!("HTTP request failed: {error}")),
         }
         true
@@ -5553,6 +5589,42 @@ mod sql_editor_tests {
     }
 
     #[test]
+    fn http_stop_signals_the_running_request_worker() {
+        let mut editor = Editor::new();
+        editor.http_command();
+        let (_sender, receiver) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        editor.http_request = Some(PendingHttpRequest {
+            request_buffer_name: editor.buf().name.clone(),
+            vim_mode: editor.vim_mode,
+            cancel: Arc::clone(&cancel),
+            receiver,
+        });
+
+        editor.http_stop_cmd();
+
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(editor.http_request.is_some());
+        assert!(editor.msg.contains("cancellation requested"));
+    }
+
+    #[test]
+    fn http_worker_stops_before_network_io_when_already_cancelled() {
+        let request = HttpRequestSpec {
+            method: "GET".into(),
+            url: "not a URL".into(),
+            headers: Vec::new(),
+            body: String::new(),
+        };
+        let cancel = Arc::new(AtomicBool::new(true));
+
+        assert_eq!(
+            Editor::perform_http_request(request, None, cancel),
+            Err("HTTP request cancelled".into())
+        );
+    }
+
+    #[test]
     fn http_request_follows_relative_redirects_with_bearer_auth() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -5587,8 +5659,12 @@ mod sql_editor_tests {
         });
         let request = Editor::parse_http_request(&format!("GET http://{address}/redirect")).unwrap();
 
-        let response =
-            Editor::perform_http_request(request, Some("test-token".into())).unwrap();
+        let response = Editor::perform_http_request(
+            request,
+            Some("test-token".into()),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
         server.join().unwrap();
 
         assert!(response.starts_with("HTTP 200 OK"));
@@ -5646,8 +5722,12 @@ mod sql_editor_tests {
         let request =
             Editor::parse_http_request(&format!("GET http://{origin_address}/redirect")).unwrap();
 
-        let response =
-            Editor::perform_http_request(request, Some("test-token".into())).unwrap();
+        let response = Editor::perform_http_request(
+            request,
+            Some("test-token".into()),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
         origin_server.join().unwrap();
         destination_server.join().unwrap();
 
