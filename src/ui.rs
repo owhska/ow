@@ -1229,7 +1229,9 @@ fn render_prompt_results_popup(
                             vec![(
                                 0,
                                 preview_text.chars().count(),
-                                Style::default().bg(search_bg()),
+                                Style::default().bg(
+                                    menu_selected_style().bg.unwrap_or(c(LINE)),
+                                ),
                             )]
                         } else {
                             Vec::new()
@@ -1742,7 +1744,10 @@ mod tests {
         assert_eq!(frame[(8, 18)].symbol(), "└");
         assert_eq!(frame[(11, 6)].symbol(), "s");
         assert_eq!(frame[(34, 6)].symbol(), "s");
-        assert_eq!(frame[(34, 12)].style().bg, Some(search_bg()));
+        assert_eq!(
+            frame[(34, 12)].style().bg,
+            menu_selected_style().bg
+        );
         assert_ne!(frame[(40, 12)].style().fg, frame[(34, 12)].style().fg);
     }
 
