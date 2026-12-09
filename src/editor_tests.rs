@@ -996,49 +996,82 @@ fn terminal_exit_closes_its_window_and_returns_focus_to_editor() {
 }
 
 #[test]
-fn leader_window_move_swaps_the_current_pane_position() {
+fn leader_window_move_repositions_current_pane_without_swapping_buffers() {
     let dir = tmpdir("window-move");
     let left_file = dir.join("left.txt");
     let right_file = dir.join("right.txt");
     std::fs::write(&left_file, "left\n").unwrap();
     std::fs::write(&right_file, "right\n").unwrap();
 
-    let mut vertical = editor_in(&dir);
-    vertical.vim_mode = VimMode::Normal;
-    let left_buffer = vertical.open_path(&left_file).unwrap();
-    vertical.switch_to(left_buffer);
-    vertical.split_window_right();
-    let moving_id = vertical.active_win_id;
-    let other_id = vertical.windows.iter().find(|window| window.id != moving_id).unwrap().id;
-    let right_buffer = vertical.open_path(&right_file).unwrap();
-    vertical.switch_to(right_buffer);
+    let mut editor = editor_in(&dir);
+    editor.vim_mode = VimMode::Normal;
+    let left_buffer = editor.open_path(&left_file).unwrap();
+    editor.switch_to(left_buffer);
+    editor.split_window_below();
+    let moving_id = editor.active_win_id;
+    let other_id = editor
+        .windows
+        .iter()
+        .find(|window| window.id != moving_id)
+        .unwrap()
+        .id;
+    let right_buffer = editor.open_path(&right_file).unwrap();
+    editor.switch_to(right_buffer);
 
-    assert_eq!(vertical.win_tree.leaves(), vec![moving_id, other_id]);
-    keys(&mut vertical, "SPC w c l");
-    assert_eq!(vertical.win_tree.leaves(), vec![other_id, moving_id]);
-    assert_eq!(vertical.active_win_id, moving_id);
+    let rects_for = |editor: &Editor| {
+        let mut rects = Vec::new();
+        let mut separators = Vec::new();
+        editor.win_tree.compute_rects(
+            ratatui::layout::Rect::new(0, 0, 100, 40),
+            &mut rects,
+            &mut separators,
+        );
+        rects
+    };
+
+    keys(&mut editor, "SPC w c l");
+    let rects = rects_for(&editor);
+    let moving_rect = rects.iter().find(|(id, _)| *id == moving_id).unwrap().1;
+    let other_rect = rects.iter().find(|(id, _)| *id == other_id).unwrap().1;
+    assert!(moving_rect.x > other_rect.x);
+    assert_eq!(moving_rect.y, other_rect.y);
+    assert_eq!(editor.active_win_id, moving_id);
+
+    keys(&mut editor, "SPC w c h");
+    let rects = rects_for(&editor);
+    let moving_rect = rects.iter().find(|(id, _)| *id == moving_id).unwrap().1;
+    let other_rect = rects.iter().find(|(id, _)| *id == other_id).unwrap().1;
+    assert!(moving_rect.x < other_rect.x);
+
+    keys(&mut editor, "SPC w c j");
+    let rects = rects_for(&editor);
+    let moving_rect = rects.iter().find(|(id, _)| *id == moving_id).unwrap().1;
+    let other_rect = rects.iter().find(|(id, _)| *id == other_id).unwrap().1;
+    assert!(moving_rect.y > other_rect.y);
+
+    keys(&mut editor, "SPC w c k");
+    let rects = rects_for(&editor);
+    let moving_rect = rects.iter().find(|(id, _)| *id == moving_id).unwrap().1;
+    let other_rect = rects.iter().find(|(id, _)| *id == other_id).unwrap().1;
+    assert!(moving_rect.y < other_rect.y);
     assert_eq!(
-        vertical.windows.iter().find(|window| window.id == moving_id).unwrap().buf_idx,
+        editor
+            .windows
+            .iter()
+            .find(|window| window.id == moving_id)
+            .unwrap()
+            .buf_idx,
         right_buffer
     );
-    keys(&mut vertical, "SPC w c h");
-    assert_eq!(vertical.win_tree.leaves(), vec![moving_id, other_id]);
-    keys(&mut vertical, "SPC w c h");
-    assert_eq!(vertical.win_tree.leaves(), vec![moving_id, other_id]);
-
-    let mut horizontal = editor_in(&dir);
-    horizontal.vim_mode = VimMode::Normal;
-    let buffer = horizontal.open_path(&left_file).unwrap();
-    horizontal.switch_to(buffer);
-    horizontal.split_window_below();
-    let top_id = horizontal.active_win_id;
-    let bottom_id = horizontal.windows.iter().find(|window| window.id != top_id).unwrap().id;
-    keys(&mut horizontal, "SPC w c j");
-    assert_eq!(horizontal.win_tree.leaves(), vec![bottom_id, top_id]);
-    keys(&mut horizontal, "SPC w c k");
-    assert_eq!(horizontal.win_tree.leaves(), vec![top_id, bottom_id]);
-    keys(&mut horizontal, "SPC w c k");
-    assert_eq!(horizontal.win_tree.leaves(), vec![top_id, bottom_id]);
+    assert_eq!(
+        editor
+            .windows
+            .iter()
+            .find(|window| window.id == other_id)
+            .unwrap()
+            .buf_idx,
+        left_buffer
+    );
 
     std::fs::remove_dir_all(dir).ok();
 }

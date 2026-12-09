@@ -2596,12 +2596,51 @@ impl Editor {
         );
         let mut rects = Vec::new();
         let mut separators = Vec::new();
-        self.win_tree.compute_rects(area, &mut rects, &mut separators);
-        let Some(target_id) = directional_window_neighbor(&rects, current_id, direction) else {
-            self.say("No window in that direction");
+        self.win_tree
+            .compute_rects(area, &mut rects, &mut separators);
+        let current_rect = rects
+            .iter()
+            .find(|(id, _)| *id == current_id)
+            .map(|(_, rect)| *rect);
+        let Some(current_rect) = current_rect else {
+            self.say("Could not find current window");
             return;
         };
-        if self.win_tree.swap_leaf_positions(current_id, target_id) {
+
+        let target_id = directional_window_neighbor(&rects, current_id, direction).or_else(|| {
+            let current_x = u32::from(current_rect.x) + u32::from(current_rect.width) / 2;
+            let current_y = u32::from(current_rect.y) + u32::from(current_rect.height) / 2;
+            rects
+                .iter()
+                .filter(|(id, _)| *id != current_id)
+                .min_by_key(|(_, rect)| {
+                    let x = u32::from(rect.x) + u32::from(rect.width) / 2;
+                    let y = u32::from(rect.y) + u32::from(rect.height) / 2;
+                    current_x.abs_diff(x) + current_y.abs_diff(y)
+                })
+                .map(|(id, _)| *id)
+        });
+        let Some(target_id) = target_id else {
+            self.say("No other window to move beside");
+            return;
+        };
+
+        let (split_dir, current_first) = match direction {
+            'h' => (SplitDir::Vertical, true),
+            'l' => (SplitDir::Vertical, false),
+            'k' => (SplitDir::Horizontal, true),
+            'j' => (SplitDir::Horizontal, false),
+            _ => {
+                self.say("Invalid window direction");
+                return;
+            }
+        };
+        let mut moved_tree = self.win_tree.clone();
+        let moved = moved_tree.remove_leaf(current_id)
+            && moved_tree.split(target_id, current_id, split_dir)
+            && (!current_first || moved_tree.swap_leaf_positions(current_id, target_id));
+        if moved {
+            self.win_tree = moved_tree;
             self.say("Moved window");
         } else {
             self.say("Could not move window");
