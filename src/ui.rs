@@ -5,11 +5,14 @@ use crate::image_widget::ImageWidget;
 use crate::syntax::palette::*;
 use crate::syntax::{
     is_basic_theme, is_reverse_theme, is_solar_theme, is_vim_vim_theme, terminal_theme_style,
+    Highlighter,
 };
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::Widget;
 use ratatui::Frame;
+use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use unicode_width::UnicodeWidthChar;
 
@@ -179,6 +182,42 @@ fn special_styles(
     }
 
     Some(styles)
+}
+
+fn apply_grep_syntax(
+    line: &str,
+    meta: Option<&LineMeta>,
+    styles: &mut [Style],
+    highlighters: &mut HashMap<String, Highlighter>,
+) {
+    let Some(LineMeta::Grep {
+        path,
+        line: line_number,
+        match_start,
+        match_end,
+    }) = meta
+    else {
+        return;
+    };
+    let snippet_start = path.chars().count() + 1 + line_number.to_string().len() + 2;
+    let snippet: String = line.chars().skip(snippet_start).collect();
+    let highlighter = highlighters
+        .entry(path.clone())
+        .or_insert_with(|| Highlighter::detect(Some(Path::new(path)), ""));
+    highlighter.invalidate(0);
+    let Some(syntax_styles) = highlighter.line_styles(&[snippet], 0) else {
+        return;
+    };
+
+    for (offset, syntax_style) in syntax_styles.iter().enumerate() {
+        let index = snippet_start + offset;
+        if let Some(style) = styles.get_mut(index) {
+            *style = style.patch(*syntax_style);
+            if offset >= *match_start && offset < *match_end {
+                *style = style.patch(Style::default().fg(search_fg()).bg(search_bg()));
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -430,18 +469,31 @@ fn render_window(
     };
     let (tab_width, kind) = (buffer.tab_width, buffer.kind);
 
+    let mut grep_highlighters = HashMap::new();
     let mut visual_row = 0;
     for line_index in top..line_count {
         if visual_row >= text_height {
             break;
         }
 
+        let line = buffer.line_text(line_index).unwrap_or_default();
         let styles = match kind {
             BufKind::File | BufKind::GitDiff => buffer.line_styles(line_index),
-            kind => special_styles(kind, &buffer.line_text(line_index).unwrap_or_default(), buffer.meta.get(line_index))
-                .map(Arc::from),
+            kind => {
+                let mut styles = special_styles(kind, &line, buffer.meta.get(line_index));
+                if kind == BufKind::Grep {
+                    if let Some(styles) = styles.as_mut() {
+                        apply_grep_syntax(
+                            &line,
+                            buffer.meta.get(line_index),
+                            styles,
+                            &mut grep_highlighters,
+                        );
+                    }
+                }
+                styles.map(Arc::from)
+            }
         };
-        let line = buffer.line_text(line_index).unwrap_or_default();
 
         let mut overlays: Vec<(usize, usize, Style)> = Vec::new();
         let line_length = line.chars().count();
@@ -1058,6 +1110,16 @@ fn render_prompt_results_popup(
             }),
         _ => None,
     };
+    let preview_texts = preview_entry
+        .map(|(_, _, lines)| {
+            lines
+                .iter()
+                .map(|(_, text)| text.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let mut preview_highlighter = preview_entry
+        .map(|(path, _, _)| Highlighter::detect(Some(Path::new(path)), ""));
     let preview_start = preview_entry
         .map(|(_, match_line, preview_lines)| {
             let visible_lines = rows.saturating_sub(1);
@@ -1143,22 +1205,47 @@ fn render_prompt_results_popup(
                 if row == 0 {
                     let path = truncate_display_width(path, preview_width);
                     buffer.set_string(preview_x, row_y, path, input_style);
-                } else if let Some((line_number, text)) =
-                    preview_lines.get(preview_start + row - 1)
-                {
-                    let selected_line_style = if *line_number == match_line {
-                        Style::default()
-                            .fg(search_fg())
-                            .bg(search_bg())
-                            .add_modifier(Modifier::BOLD)
-                    } else {
-                        body_style
-                    };
-                    let preview_text = truncate_display_width(
-                        &format!("{line_number:>5} {text}"),
-                        preview_width,
-                    );
-                    buffer.set_string(preview_x, row_y, preview_text, selected_line_style);
+                } else {
+                    let preview_index = preview_start + row - 1;
+                    if let Some((line_number, text)) = preview_lines.get(preview_index) {
+                        let source_text =
+                            truncate_display_width(text, preview_width.saturating_sub(6));
+                        let preview_text = format!("{line_number:>5} {source_text}");
+                        let syntax_styles = preview_highlighter
+                            .as_mut()
+                            .and_then(|highlighter| {
+                                highlighter.line_styles(&preview_texts, preview_index)
+                            });
+                        let mut styles = vec![fg(c(DIM)).bg(c(LINE)); 6];
+                        styles.extend(source_text.chars().enumerate().map(|(index, _)| {
+                            syntax_styles
+                                .as_ref()
+                                .and_then(|line_styles| line_styles.get(index))
+                                .copied()
+                                .map(|style| body_style.patch(style))
+                                .unwrap_or(body_style)
+                        }));
+                        let overlays = if *line_number == match_line {
+                            vec![(
+                                0,
+                                preview_text.chars().count(),
+                                Style::default().bg(search_bg()),
+                            )]
+                        } else {
+                            Vec::new()
+                        };
+                        paint_line(
+                            buffer,
+                            preview_x,
+                            row_y,
+                            preview_width,
+                            0,
+                            4,
+                            &preview_text,
+                            Some(&styles),
+                            &overlays,
+                        );
+                    }
                 }
             }
         }
@@ -1633,7 +1720,7 @@ mod tests {
                     (4..=28)
                         .map(|line| {
                             let text = if line == 12 {
-                                "one needle here"
+                                "fn main() {}"
                             } else if line < 16 {
                                 "before"
                             } else {
@@ -1656,6 +1743,7 @@ mod tests {
         assert_eq!(frame[(11, 6)].symbol(), "s");
         assert_eq!(frame[(34, 6)].symbol(), "s");
         assert_eq!(frame[(34, 12)].style().bg, Some(search_bg()));
+        assert_ne!(frame[(40, 12)].style().fg, frame[(34, 12)].style().fg);
     }
 
     #[test]
@@ -1672,6 +1760,23 @@ mod tests {
 
         assert_eq!(styles[snippet_start + 4].bg, Some(search_bg()));
         assert_ne!(styles[snippet_start + 3].bg, Some(search_bg()));
+    }
+
+    #[test]
+    fn grep_results_use_the_matched_file_syntax() {
+        let line = "src/main.rs:1: fn main() {}";
+        let meta = LineMeta::Grep {
+            path: "src/main.rs".into(),
+            line: 1,
+            match_start: 3,
+            match_end: 7,
+        };
+        let mut styles = special_styles(BufKind::Grep, line, Some(&meta)).unwrap();
+        apply_grep_syntax(line, Some(&meta), &mut styles, &mut HashMap::new());
+        let snippet_start = "src/main.rs:1: ".chars().count();
+
+        assert_ne!(styles[snippet_start].fg, Some(c(INFO)));
+        assert_eq!(styles[snippet_start + 3].bg, Some(search_bg()));
     }
 
     #[test]
