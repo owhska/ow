@@ -2408,11 +2408,7 @@ impl Editor {
             self.say("Home directory is not available");
             return;
         };
-        self.select_directory_from(
-            &home,
-            PKind::WorkspaceDirectory,
-            "Select home directory: ",
-        );
+        self.select_directory_from(&home, PKind::WorkspaceDirectory, "Select home directory: ");
     }
 
     fn project_tree_cmd(&mut self) {
@@ -2432,8 +2428,6 @@ impl Editor {
     }
 
     fn select_directory_from(&mut self, root: &std::path::Path, kind: PKind, label: &str) {
-        let mut entries = Vec::new();
-
         let ignored = [
             ".git",
             "node_modules",
@@ -2461,51 +2455,103 @@ impl Editor {
             ".tox",
         ];
 
-        let mut command = std::process::Command::new("find");
-        command.arg(root).args(["-mindepth", "1", "-maxdepth", "6"]);
-        if !ignored.is_empty() {
-            command.arg("(");
-            for (index, name) in ignored.iter().enumerate() {
-                if index > 0 {
-                    command.arg("-o");
-                }
-                command.arg("-name").arg(name);
-            }
-            command.args([
-                "-o", "(", "-name", ".*", "!", "-name", ".config", ")", ")", "-prune", "-o",
-                "-type", "d", "-print",
-            ]);
-        } else {
-            command.args(["-type", "d", "-print"]);
-        }
+        let (sender, receiver) = std::sync::mpsc::sync_channel(4);
+        self.directory_search = Some(PendingDirectorySearch { receiver });
+        self.start_prompt(Prompt::new(
+            &format!("{label} (searching...)"),
+            kind,
+            Some(Vec::new()),
+        ));
 
-        let output = match command.output() {
-            Ok(output) => output,
-            Err(error) => {
-                self.say(format!("Cannot search directories: {error}"));
+        let root = root.to_path_buf();
+        std::thread::spawn(move || {
+            let mut command = std::process::Command::new("find");
+            command
+                .arg(&root)
+                .args(["-mindepth", "1", "-maxdepth", "6"]);
+            if !ignored.is_empty() {
+                command.arg("(");
+                for (index, name) in ignored.iter().enumerate() {
+                    if index > 0 {
+                        command.arg("-o");
+                    }
+                    command.arg("-name").arg(name);
+                }
+                command.args([
+                    "-o", "(", "-name", ".*", "!", "-name", ".config", ")", ")", "-prune", "-o",
+                    "-type", "d", "-print0",
+                ]);
+            } else {
+                command.args(["-type", "d", "-print0"]);
+            }
+            command.stdout(std::process::Stdio::piped());
+            command.stderr(std::process::Stdio::null());
+
+            let mut child = match command.spawn() {
+                Ok(child) => child,
+                Err(error) => {
+                    let _ = sender.send(DirectorySearchEvent::Finished(Err(error.to_string())));
+                    return;
+                }
+            };
+            let Some(stdout) = child.stdout.take() else {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = sender.send(DirectorySearchEvent::Finished(Err(
+                    "find did not provide an output stream".to_string(),
+                )));
+                return;
+            };
+
+            let mut reader = std::io::BufReader::new(stdout);
+            let mut batch = Vec::with_capacity(64);
+            let read_result = loop {
+                let mut path = Vec::new();
+                match std::io::BufRead::read_until(&mut reader, 0, &mut path) {
+                    Ok(0) => break Ok(()),
+                    Ok(_) => {
+                        if path.last() == Some(&0) {
+                            path.pop();
+                        }
+                        if !path.is_empty() {
+                            batch.push(String::from_utf8_lossy(&path).into_owned());
+                        }
+                        if batch.len() >= 64 {
+                            if sender
+                                .send(DirectorySearchEvent::Batch(std::mem::take(&mut batch)))
+                                .is_err()
+                            {
+                                let _ = child.kill();
+                                let _ = child.wait();
+                                return;
+                            }
+                            batch = Vec::with_capacity(64);
+                        }
+                    }
+                    Err(error) => break Err(error.to_string()),
+                }
+            };
+
+            if let Err(error) = read_result {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = sender.send(DirectorySearchEvent::Finished(Err(format!(
+                    "cannot read find output: {error}"
+                ))));
                 return;
             }
-        };
-        if !output.status.success() && output.stdout.is_empty() {
-            let error = String::from_utf8_lossy(&output.stderr);
-            self.say(format!("Cannot search directories: {}", error.trim()));
-            return;
-        }
-
-        for line in String::from_utf8_lossy(&output.stdout).lines() {
-            let line = line.trim();
-            if !line.is_empty() && line != "." {
-                entries.push(line.to_string());
+            if !batch.is_empty() && sender.send(DirectorySearchEvent::Batch(batch)).is_err() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
             }
-        }
 
-        entries.sort();
-
-        if entries.is_empty() {
-            self.say("No directories found");
-            return;
-        }
-
-        self.start_prompt(Prompt::new(label, kind, Some(entries)));
+            let result = match child.wait() {
+                Ok(status) if status.success() => Ok(()),
+                Ok(status) => Err(format!("find exited with {status}")),
+                Err(error) => Err(format!("cannot wait for find: {error}")),
+            };
+            let _ = sender.send(DirectorySearchEvent::Finished(result));
+        });
     }
 }

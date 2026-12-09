@@ -100,6 +100,15 @@ struct PendingLoad {
     receiver: Receiver<Result<Buffer, String>>,
 }
 
+pub(crate) enum DirectorySearchEvent {
+    Batch(Vec<String>),
+    Finished(Result<(), String>),
+}
+
+pub(crate) struct PendingDirectorySearch {
+    receiver: Receiver<DirectorySearchEvent>,
+}
+
 #[derive(Clone, Copy)]
 enum GitOperation {
     Pull,
@@ -768,6 +777,7 @@ pub struct Editor {
     pub run_command: String,
     run_rx: Option<Receiver<RunEvent>>,
     pending_loads: Vec<PendingLoad>,
+    pub(crate) directory_search: Option<PendingDirectorySearch>,
     git_op_rx: Option<Receiver<Result<String, String>>>,
     git_op_kind: Option<GitOperation>,
     git_op_started: Option<Instant>,
@@ -901,6 +911,7 @@ impl Editor {
             run_command: String::new(),
             run_rx: None,
             pending_loads: Vec::new(),
+            directory_search: None,
             git_op_rx: None,
             git_op_kind: None,
             git_op_started: None,
@@ -3479,6 +3490,7 @@ impl Editor {
     pub fn tick(&mut self) -> bool {
         let mut redraw = self.poll_run();
         redraw |= self.poll_file_loads();
+        redraw |= self.poll_directory_search();
         redraw |= self.poll_ai_completion();
         redraw |= self.poll_sql_query();
         redraw |= self.poll_http_request();
@@ -3529,6 +3541,89 @@ impl Editor {
                 }
                 redraw = true;
             }
+        }
+        redraw
+    }
+
+    fn poll_directory_search(&mut self) -> bool {
+        let is_picker = matches!(
+            &self.mode,
+            Mode::Prompt(prompt)
+                if matches!(&prompt.kind, PKind::SelectDirectory | PKind::WorkspaceDirectory)
+        );
+        if !is_picker {
+            self.directory_search = None;
+            return false;
+        }
+
+        let Some(search) = self.directory_search.as_ref() else {
+            return false;
+        };
+        let mut events = Vec::new();
+        let mut finished = false;
+        for _ in 0..4 {
+            match search.receiver.try_recv() {
+                Ok(event) => {
+                    if matches!(event, DirectorySearchEvent::Finished(_)) {
+                        finished = true;
+                    }
+                    events.push(event);
+                    if finished {
+                        break;
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    events.push(DirectorySearchEvent::Finished(Err(
+                        "directory search stopped unexpectedly".to_string(),
+                    )));
+                    break;
+                }
+            }
+        }
+
+        let mut paths = Vec::new();
+        let mut result = None;
+        for event in events {
+            match event {
+                DirectorySearchEvent::Batch(batch) => paths.extend(batch),
+                DirectorySearchEvent::Finished(finished) => result = Some(finished),
+            }
+        }
+
+        let mut redraw = false;
+        if !paths.is_empty() {
+            if let Mode::Prompt(prompt) = &mut self.mode {
+                let choices = prompt.choices.get_or_insert_with(Vec::new);
+                choices.extend(paths.iter().cloned());
+                prompt.lower.extend(paths.iter().map(|path| path.to_lowercase()));
+                prompt.update();
+                redraw = true;
+            }
+        }
+        if let Some(result) = result {
+            self.directory_search = None;
+            let mut no_directories = false;
+            if let Mode::Prompt(prompt) = &mut self.mode {
+                if let Some(label) = prompt.label.strip_suffix(" (searching...)") {
+                    prompt.label = label.to_string();
+                }
+                if let Some(choices) = &mut prompt.choices {
+                    choices.sort();
+                    no_directories = choices.is_empty();
+                    prompt.lower = choices.iter().map(|path| path.to_lowercase()).collect();
+                    prompt.update();
+                }
+            }
+            match result {
+                Ok(()) if no_directories => {
+                    self.mode = Mode::Normal;
+                    self.say("No directories found");
+                }
+                Ok(()) => {}
+                Err(error) => self.say(format!("Directory search failed: {error}")),
+            }
+            redraw = true;
         }
         redraw
     }

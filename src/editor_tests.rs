@@ -65,6 +65,19 @@ fn editor_in(dir: &PathBuf) -> Editor {
     e
 }
 
+fn wait_for_directory_search(e: &mut Editor) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while e.directory_search.is_some() && Instant::now() < deadline {
+        e.tick();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    e.tick();
+    assert!(
+        e.directory_search.is_none(),
+        "directory search did not finish"
+    );
+}
+
 #[test]
 fn insert_completion_uses_project_source_files() {
     let dir = tmpdir("project-completion");
@@ -310,6 +323,12 @@ fn selecting_home_directory_updates_spc_x_search_root() {
 
     e.vim_mode = VimMode::Normal;
     keys(&mut e, "SPC x");
+    assert!(e.directory_search.is_some());
+    assert!(matches!(
+        &e.mode,
+        Mode::Prompt(prompt) if prompt.label.ends_with("(searching...)")
+    ));
+    wait_for_directory_search(&mut e);
     let target_index = {
         let Mode::Prompt(prompt) = &e.mode else {
             panic!("SPC x should open the directory picker");
@@ -344,6 +363,7 @@ fn selecting_home_directory_updates_spc_x_search_root() {
     keys(&mut e, "ESC");
 
     keys(&mut e, "SPC x");
+    wait_for_directory_search(&mut e);
     let Mode::Prompt(prompt) = &e.mode else {
         panic!("SPC x should continue using the selected workspace root");
     };
