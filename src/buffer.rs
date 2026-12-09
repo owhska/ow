@@ -75,6 +75,9 @@ pub struct Buffer {
     pub path: Option<PathBuf>,
     pub sql_server: Option<String>,
     pub http_request: bool,
+    pub sql_result: bool,
+    pub sql_table_header_line: Option<usize>,
+    pub syntax_start_line: Option<usize>,
     #[cfg(test)]
     pub lines: Vec<String>,
     text: Rope,
@@ -146,6 +149,9 @@ impl Buffer {
             path: None,
             sql_server: None,
             http_request: false,
+            sql_result: false,
+            sql_table_header_line: None,
+            syntax_start_line: None,
             #[cfg(test)]
             lines: vec![String::new()],
             text: Rope::new(),
@@ -836,11 +842,29 @@ impl Buffer {
         })
     }
 
+    pub fn line_styles_from(
+        &mut self,
+        start_line: usize,
+        line: usize,
+    ) -> Option<Arc<[Style]>> {
+        let relative_line = line.checked_sub(start_line)?;
+        let line_count = self.line_count().saturating_sub(start_line);
+        let text = &self.text;
+        self.hl
+            .line_styles_with(line_count, relative_line, |index| {
+                let line = text.line(start_line + index).to_string();
+                Some(line.strip_suffix('\n').unwrap_or(&line).to_string())
+            })
+    }
+
     pub fn set_special(&mut self, text: &str, meta: Vec<LineMeta>) {
         self.read_only = false;
         self.set_text(text);
         self.read_only = true;
         self.meta = meta;
+        self.sql_result = false;
+        self.sql_table_header_line = None;
+        self.syntax_start_line = None;
         self.modified = false;
     }
 }

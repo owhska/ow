@@ -1463,6 +1463,13 @@ impl Editor {
         }
         self.open_special(result_name, BufKind::List, output, Vec::new(), false);
         self.buf_mut().read_only = true;
+        if let Some((header, body)) = output.split_once("\n\n") {
+            if serde_json::from_str::<serde_json::Value>(body).is_ok() {
+                let buffer = self.buf_mut();
+                buffer.hl = Highlighter::by_name("JSON").unwrap_or_else(Highlighter::plain);
+                buffer.syntax_start_line = Some(header.lines().count() + 1);
+            }
+        }
         if let Some(window) = request_window {
             self.set_active_window(window);
             self.vim_mode = vim_mode;
@@ -1693,7 +1700,15 @@ impl Editor {
             self.set_active_window(self.next_win_id - 1);
         }
         self.open_special(&result_name, BufKind::List, &output, Vec::new(), false);
-        self.buf_mut().read_only = true;
+        {
+            let buffer = self.buf_mut();
+            buffer.read_only = true;
+            buffer.sql_result = true;
+            buffer.sql_table_header_line = output
+                .lines()
+                .position(|line| line.starts_with('+'))
+                .map(|line| line + 1);
+        }
         if let Some(window) = query_window {
             self.set_active_window(window);
             self.vim_mode = vim_mode;
@@ -5486,6 +5501,8 @@ mod sql_editor_tests {
             .unwrap();
         assert!(response.text().contains("HTTP 201 Created"));
         assert!(response.text().contains("{\n  \"ok\": true\n}"));
+        assert_eq!(response.hl.name, "JSON");
+        assert!(response.syntax_start_line.is_some());
         assert_eq!(editor.buf().name, "*HTTP Request*");
     }
 
@@ -5757,6 +5774,7 @@ mod sql_editor_tests {
             result_buffer.text(),
             "Database: test-db\nTables (from SQL): users\n\nid\n99"
         );
+        assert!(result_buffer.sql_result);
         assert!(editor.bufs.iter().any(|buffer| {
             buffer.name == "*SQL results: test-db*"
                 && buffer.kind == BufKind::List

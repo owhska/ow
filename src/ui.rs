@@ -220,6 +220,69 @@ fn apply_grep_syntax(
     }
 }
 
+fn apply_sql_result_styles(
+    line: &str,
+    line_index: usize,
+    header_line: Option<usize>,
+    styles: &mut [Style],
+) {
+    let mut paint = |start: usize, end: usize, style: Style| {
+        for cell in styles.iter_mut().take(end).skip(start) {
+            *cell = style;
+        }
+    };
+
+    for label in ["Database:", "Tables (from SQL):"] {
+        if let Some(value) = line.strip_prefix(label) {
+            let label_length = label.chars().count();
+            paint(0, label_length, fg(c(TYPE)).add_modifier(Modifier::BOLD));
+            paint(label_length, line.chars().count(), fg(c(INFO)));
+            if value.is_empty() {
+                paint(label_length, line.chars().count(), fg(c(DIM)));
+            }
+            return;
+        }
+    }
+
+    if line.starts_with('+') && line.chars().all(|character| matches!(character, '+' | '-')) {
+        paint(0, line.chars().count(), fg(c(DIM)));
+    } else if line.starts_with('|') && line.ends_with('|') {
+        if Some(line_index) == header_line {
+            paint(
+                0,
+                line.chars().count(),
+                fg(c(TYPE)).add_modifier(Modifier::BOLD),
+            );
+        } else {
+            let mut offset = 0;
+            for cell in line.split('|') {
+                let value = cell.trim();
+                let leading = cell.chars().take_while(|character| character.is_whitespace()).count();
+                let start = offset + leading;
+                let end = start + value.chars().count();
+                let style = if value.eq_ignore_ascii_case("null") {
+                    fg(c(DIM))
+                } else if value.eq_ignore_ascii_case("true") {
+                    fg(c(INFO))
+                } else if value.eq_ignore_ascii_case("false") {
+                    fg(c(ERROR))
+                } else if value.parse::<f64>().is_ok() {
+                    fg(c(CONST))
+                } else {
+                    fg(c(FG))
+                };
+                paint(start, end, style);
+                offset += cell.chars().count() + 1;
+            }
+            for (index, character) in line.chars().enumerate() {
+                if character == '|' {
+                    paint(index, index + 1, fg(c(DIM)));
+                }
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_line(
     buffer: &mut ratatui::buffer::Buffer,
@@ -479,6 +542,13 @@ fn render_window(
         let line = buffer.line_text(line_index).unwrap_or_default();
         let styles = match kind {
             BufKind::File | BufKind::GitDiff => buffer.line_styles(line_index),
+            BufKind::List
+                if buffer
+                    .syntax_start_line
+                    .is_some_and(|start_line| line_index >= start_line) =>
+            {
+                buffer.line_styles_from(buffer.syntax_start_line.unwrap(), line_index)
+            }
             kind => {
                 let mut styles = special_styles(kind, &line, buffer.meta.get(line_index));
                 if kind == BufKind::Grep {
@@ -488,6 +558,16 @@ fn render_window(
                             buffer.meta.get(line_index),
                             styles,
                             &mut grep_highlighters,
+                        );
+                    }
+                }
+                if kind == BufKind::List && buffer.sql_result {
+                    if let Some(styles) = styles.as_mut() {
+                        apply_sql_result_styles(
+                            &line,
+                            line_index,
+                            buffer.sql_table_header_line,
+                            styles,
                         );
                     }
                 }
@@ -1765,6 +1845,21 @@ mod tests {
 
         assert_eq!(styles[snippet_start + 4].bg, Some(search_bg()));
         assert_ne!(styles[snippet_start + 3].bg, Some(search_bg()));
+    }
+
+    #[test]
+    fn sql_result_tables_highlight_headers_and_value_types() {
+        let header = "| id | name |";
+        let mut header_styles = vec![Style::default(); header.chars().count()];
+        apply_sql_result_styles(header, 4, Some(4), &mut header_styles);
+        assert_eq!(header_styles[2].fg, Some(c(TYPE)));
+        assert!(header_styles[2].add_modifier.contains(Modifier::BOLD));
+
+        let row = "| 42 | true |";
+        let mut row_styles = vec![Style::default(); row.chars().count()];
+        apply_sql_result_styles(row, 5, Some(4), &mut row_styles);
+        assert_eq!(row_styles[2].fg, Some(c(CONST)));
+        assert_eq!(row_styles[7].fg, Some(c(INFO)));
     }
 
     #[test]
