@@ -4,7 +4,7 @@ use crate::editor::*;
 use crate::image_widget::ImageWidget;
 use crate::syntax::palette::*;
 use crate::syntax::{
-    is_basic_theme, is_reverse_theme, is_solar_theme, is_vim_vim_theme, terminal_theme_style,
+    is_basic_theme, is_solar_theme, is_vim_vim_theme, terminal_theme_style,
     Highlighter,
 };
 use ratatui::layout::{Position, Rect};
@@ -750,12 +750,7 @@ fn render_window(
                         line_index + 1,
                         width = line_number_width - 1
                     );
-                    let number_style = if (is_reverse_theme() || is_vim_vim_theme())
-                        && is_active
-                        && line_index == cursor.line
-                    {
-                        cursor_line_number_style()
-                    } else if (is_solar_theme() || is_basic_theme())
+                    let number_style = if (is_solar_theme() || is_basic_theme())
                         && is_active
                         && line_index == cursor.line
                     {
@@ -810,7 +805,7 @@ fn render_window(
             }
 
             if is_active
-                && (is_solar_theme() || is_basic_theme() || is_reverse_theme() || is_vim_vim_theme())
+                && (is_solar_theme() || is_basic_theme())
                 && cursor.line == line_index
                 && cursor.col == line_length
             {
