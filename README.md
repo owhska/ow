@@ -10,7 +10,6 @@ ow [+LINE] [FILE...]       # ow --help, ow --list-languages
 
 mkdir -p ~/.local/bin
 
-ln -sf ~/caminho/ow/target/release/ow ~/.local/bin/ow
 ```
 
 ## Editing model
