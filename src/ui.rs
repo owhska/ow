@@ -810,7 +810,10 @@ fn render_window(
             }
 
             if is_active
-                && (is_solar_theme() || is_basic_theme() || is_reverse_theme() || is_vim_vim_theme())
+                && (is_solar_theme()
+                    || is_basic_theme()
+                    || is_reverse_theme()
+                    || is_vim_vim_theme())
                 && cursor.line == line_index
                 && cursor.col == line_length
             {
@@ -1703,8 +1706,8 @@ mod tests {
             &mut cursor_position,
         );
 
-        assert_eq!(frame[(4, 0)].style().bg, Some(c(WARN)));
-        assert_ne!(frame[(3, 0)].style().bg, Some(c(WARN)));
+        assert_eq!(frame[(4, 0)].style().bg, Some(search_bg()));
+        assert_ne!(frame[(3, 0)].style().bg, Some(search_bg()));
     }
 
     #[test]

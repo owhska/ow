@@ -287,8 +287,6 @@ pub mod palette {
     pub fn search_fg() -> Color {
         if super::is_reverse_theme() {
             super::rgb(0x65, 0x43, 0x21)
-        } else if super::is_vim_vim_theme() {
-            Color::Black
         } else {
             Color::Black
         }
@@ -338,6 +336,10 @@ pub mod palette {
     pub fn git_staged_color() -> Color {
         if super::is_basic_theme() {
             basic_git_green()
+        } else if super::is_reverse_theme() {
+            super::rgb(0x00, 0xFF, 0x00)
+        } else if super::is_vim_vim_theme() {
+            super::rgb(0x19, 0xCB, 0x00)
         } else {
             c(INFO)
         }
@@ -346,6 +348,10 @@ pub mod palette {
     pub fn git_untracked_color() -> Color {
         if super::is_basic_theme() {
             Color::Red
+        } else if super::is_reverse_theme() {
+            super::rgb(0xD5, 0x4E, 0x53)
+        } else if super::is_vim_vim_theme() {
+            super::rgb(0xCC, 0x04, 0x03)
         } else {
             c(ERROR)
         }
@@ -444,10 +450,6 @@ pub fn is_vim_vim_theme() -> bool {
 pub fn terminal_theme_style() -> Option<Style> {
     if is_basic_theme() {
         Some(Style::default().fg(rgb(0x1A, 0x1B, 0x18)).bg(rgb(0xBF, 0xB7, 0xB1)))
-    } else if is_reverse_theme() {
-        Some(Style::default().fg(Color::White).bg(Color::Black))
-    } else if is_vim_vim_theme() {
-        Some(Style::default().fg(rgb(0xDD, 0xDD, 0xDD)).bg(Color::Black))
     } else if is_solar_theme() {
         Some(Style::default().fg(Color::Black).bg(rgb(240, 226, 179)))
     } else if is_vim_default_light() {
@@ -712,7 +714,6 @@ fn reverse_theme() -> Theme {
         author: Some("ow".to_string()),
         settings: ThemeSettings {
             foreground: Some(white),
-            background: Some(col(0, 0, 0)),
             selection: Some(col(65, 105, 225)),
             ..Default::default()
         },
@@ -769,7 +770,6 @@ fn vim_vim_theme() -> Theme {
         author: Some("ow".to_string()),
         settings: ThemeSettings {
             foreground: Some(fg),
-            background: Some(col(0, 0, 0)),
             selection: Some(col(48, 48, 48)),
             ..Default::default()
         },
@@ -1460,9 +1460,10 @@ mod tests {
     #[test]
     fn reverse_theme_uses_requested_colors_and_is_selectable() {
         let theme = &themes().themes[REVERSE];
+        assert_eq!(theme.settings.background, None);
         assert_eq!(
-            theme.settings.background,
-            Some(syntect::highlighting::Color { r: 0, g: 0, b: 0, a: 255 })
+            theme.settings.selection,
+            Some(syntect::highlighting::Color { r: 65, g: 105, b: 225, a: 255 })
         );
         assert_eq!(theme.settings.line_highlight, None);
         assert_eq!(resolve_theme_name("Reverse", themes()).as_deref(), Some(REVERSE));
@@ -1490,9 +1491,10 @@ mod tests {
     #[test]
     fn vim_vim_theme_uses_dark_vim_palette_and_is_selectable() {
         let theme = &themes().themes[VIM_VIM];
+        assert_eq!(theme.settings.background, None);
         assert_eq!(
-            theme.settings.background,
-            Some(syntect::highlighting::Color { r: 0, g: 0, b: 0, a: 255 })
+            theme.settings.selection,
+            Some(syntect::highlighting::Color { r: 48, g: 48, b: 48, a: 255 })
         );
         assert_eq!(theme.settings.line_highlight, None);
         assert_eq!(resolve_theme_name("vim_vim", themes()).as_deref(), Some(VIM_VIM));
@@ -1514,6 +1516,51 @@ mod tests {
                     })
             }));
         }
+    }
+
+    #[test]
+    fn reverse_and_vim_vim_keep_their_ui_and_git_palettes() {
+        let previous = active_theme_name();
+
+        *active_theme().write().unwrap() = REVERSE.to_string();
+        assert_eq!(palette::search_bg(), super::rgb(0xEE, 0x82, 0xEE));
+        assert_eq!(palette::search_fg(), super::rgb(0x65, 0x43, 0x21));
+        assert_eq!(palette::border_color(), super::rgb(0x40, 0x40, 0x40));
+        assert_eq!(
+            palette::status_line_style(true).bg,
+            Some(super::rgb(0x33, 0x33, 0x33))
+        );
+        assert_eq!(
+            palette::menu_selected_style().bg,
+            Some(super::rgb(0x48, 0x48, 0x48))
+        );
+        assert_eq!(palette::git_staged_color(), super::rgb(0x00, 0xFF, 0x00));
+        assert_eq!(palette::git_diff_added_color(), Some(super::rgb(0x00, 0xFF, 0x00)));
+        assert_eq!(palette::git_diff_removed_color(), Some(super::rgb(0xFF, 0x40, 0x40)));
+        assert_eq!(palette::git_diff_hunk_color(), Some(super::rgb(0x40, 0xBF, 0xFF)));
+
+        *active_theme().write().unwrap() = VIM_VIM.to_string();
+        assert_eq!(palette::search_bg(), super::rgb(0xFF, 0xFF, 0x00));
+        assert_eq!(palette::search_fg(), Color::Black);
+        assert_eq!(palette::border_color(), super::rgb(0x50, 0x50, 0x50));
+        assert_eq!(
+            palette::status_line_style(true).bg,
+            Some(super::rgb(0x30, 0x30, 0x30))
+        );
+        assert_eq!(
+            palette::menu_selected_style().bg,
+            Some(super::rgb(0x30, 0x30, 0x30))
+        );
+        assert!(palette::cursor_style()
+            .add_modifier
+            .contains(Modifier::REVERSED));
+        assert_eq!(palette::git_staged_color(), super::rgb(0x19, 0xCB, 0x00));
+        assert_eq!(palette::git_unstaged_color(), super::rgb(0x0D, 0xCD, 0xCD));
+        assert_eq!(palette::git_diff_added_color(), Some(super::rgb(0x19, 0xCB, 0x00)));
+        assert_eq!(palette::git_diff_removed_color(), Some(super::rgb(0xCC, 0x04, 0x03)));
+        assert_eq!(palette::git_diff_hunk_color(), Some(super::rgb(0x0D, 0xCD, 0xCD)));
+
+        *active_theme().write().unwrap() = previous;
     }
 
     #[test]

@@ -377,8 +377,8 @@ Highlighting is incremental and restarts near the viewport in huge files.
 
 - `M-x set-language` overrides language detection.
 - Default colors come from the custom palette in `syntax::palette`.
-- The `reverse` theme applies a black background with cyan keywords, light-blue functions, tomato strings, pale-green types, golden variables, and the supplied high-contrast UI colors. Choose it with `M-x set-theme` and select `reverse`, or set `OW_THEME=reverse`.
-- The `vim-vim` theme reproduces the supplied dark Vim palette, including purple comments, red strings, orange keywords, green operators, and cyan delimiters. Choose it with `M-x set-theme` and select `vim-vim`, or set `OW_THEME=vim-vim`.
+- The `reverse` theme uses the standard `ow` editor background while retaining its own UI colors, with cyan keywords, light-blue functions, tomato strings, pale-green types, and golden variables. Choose it with `M-x set-theme` and select `reverse`, or set `OW_THEME=reverse`.
+- The `vim-vim` theme uses the standard `ow` editor background while retaining its own UI colors and supplied dark Vim syntax palette. Choose it with `M-x set-theme` and select `vim-vim`, or set `OW_THEME=vim-vim`.
 - `M-x set-theme` selects a theme and saves it in `~/.config/ow/theme`. The `vim-default-light` theme uses the Vim default light palette on a black background, comments in `#875fff`, and a LightYellow search background.
 - The `solar` theme uses a pale yellow background, black text, reddish-orange strings, blue bold functions, and a light-green cursor/status bar. Select it with `M-x set-theme`, and the choice is saved.
 - The `basic` theme uses a `#BFB7B1` background and restrained red-and-charcoal syntax highlighting: keywords, booleans, and string escapes are red; functions, types, and strings use bold charcoal; variables remain charcoal; comments stay purple. Git status marks staged files green and unstaged/untracked files red; diffs use green for additions and red for removals; logs highlight commit IDs in red and subjects in bold charcoal. Select it with `M-x set-theme` and choose `basic`, or set `OW_THEME=basic`.
