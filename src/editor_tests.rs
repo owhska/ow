@@ -1295,6 +1295,60 @@ fn vim_resolves_conflict_keeping_ours() {
 }
 
 #[test]
+fn merge_resolver_copies_incoming_change_and_applies_result() {
+    let dir = tmpdir("merge-resolver");
+    let mut e = Editor::new();
+    e.cwd = dir.clone();
+    e.buf_mut().set_text("start\n<<<<<<< ours\nlocal\n=======\nremote\n>>>>>>> theirs\nend");
+    e.buf_mut().cursor = Pos::new(2, 0);
+
+    keys(&mut e, "SPC g m");
+    assert_eq!(e.windows.len(), 3);
+    assert_eq!(e.buf().name, "*merge result 2*");
+    assert_eq!(
+        e.windows
+            .iter()
+            .find(|window| window.id == e.active_win_id)
+            .unwrap()
+            .buf_idx,
+        e.cur
+    );
+    assert!(e
+        .bufs
+        .iter()
+        .any(|buffer| buffer.name == "*merge ours 2*" && buffer.read_only));
+    assert!(e
+        .bufs
+        .iter()
+        .any(|buffer| buffer.name == "*merge incoming 2*" && buffer.read_only));
+    keys(&mut e, "2 iX ESC RET");
+
+    assert_eq!(e.bufs[0].lines, vec!["start", "Xremote", "end"]);
+    assert_eq!(e.windows.len(), 1);
+    assert_eq!(e.bufs.len(), 1);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn merge_resolver_cancel_preserves_original_conflict() {
+    let dir = tmpdir("merge-resolver-cancel");
+    let mut e = Editor::new();
+    e.cwd = dir.clone();
+    e.buf_mut().set_text("<<<<<<< ours\nlocal\n=======\nremote\n>>>>>>> theirs");
+
+    keys(&mut e, "SPC g m");
+    keys(&mut e, "q");
+
+    assert_eq!(
+        e.bufs[0].lines,
+        vec!["<<<<<<< ours", "local", "=======", "remote", ">>>>>>> theirs"]
+    );
+    assert_eq!(e.windows.len(), 1);
+    assert_eq!(e.bufs.len(), 1);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn vim_dot_repeats_open_line_change() {
     let dir = tmpdir("vim-dot-open-line");
     let mut e = Editor::new();

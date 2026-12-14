@@ -1040,6 +1040,7 @@ impl Editor {
                 "SPC g Z" => { self.vim_pending.clear(); self.git_stash_apply_latest(); return true; }
                 "SPC g X" => { self.vim_pending.clear(); self.git_stash_drop_latest(); return true; }
                 "SPC g S" => { self.vim_pending.clear(); self.git_stash_list(); return true; }
+                "SPC g m" => { self.vim_pending.clear(); self.git_merge_resolve(); return true; }
                 "SPC g C" => { self.vim_pending.clear(); self.vim_resolve_conflict(true); return true; }
                 "SPC g T" => { self.vim_pending.clear(); self.vim_resolve_conflict(false); return true; }
 

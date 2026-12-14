@@ -109,6 +109,23 @@ pub(crate) struct PendingDirectorySearch {
     receiver: Receiver<DirectorySearchEvent>,
 }
 
+struct MergeResolution {
+    saved_tree: WindowTree,
+    saved_windows: Vec<Window>,
+    saved_active_win_id: usize,
+    saved_cur: usize,
+    original_buffer_idx: usize,
+    replace_start: Pos,
+    replace_end: Pos,
+    append_newline: bool,
+    ours: String,
+    theirs: String,
+    result_buffer_idx: usize,
+    ours_buffer_idx: usize,
+    theirs_buffer_idx: usize,
+    result_window_id: usize,
+}
+
 #[derive(Clone, Copy)]
 enum GitOperation {
     Pull,
@@ -759,6 +776,7 @@ pub struct Editor {
     pub text_w: usize,
     pub git: Option<git::Info>,
     pub git_stamp: Instant,
+    merge_resolution: Option<MergeResolution>,
     pub keymap: HashMap<String, &'static str>,
     pub prefixes: HashSet<String>,
     pub line_numbers: bool,
@@ -896,6 +914,7 @@ impl Editor {
             text_w: 80,
             git: None,
             git_stamp: Instant::now(),
+            merge_resolution: None,
             disk_stamp: Instant::now(),
             keymap,
             prefixes,
@@ -2788,6 +2807,212 @@ impl Editor {
         }
     }
 
+    pub fn git_merge_resolve(&mut self) {
+        if self.merge_resolution.is_some() {
+            self.say("A merge conflict is already open");
+            return;
+        }
+
+        self.sync_active_win_from_buf();
+        let buffer = self.buf();
+        let cursor_line = buffer.cursor.line;
+        let line_count = buffer.line_count();
+        let mut first_conflict = None;
+        let mut selected_conflict = None;
+        for start in 0..line_count {
+            if !buffer
+                .line_text(start)
+                .is_some_and(|line| line.starts_with("<<<<<<< "))
+            {
+                continue;
+            }
+            let Some(separator) = (start + 1..line_count)
+                .find(|&line| buffer.line_text(line).is_some_and(|text| text.starts_with("=======")))
+            else {
+                continue;
+            };
+            let Some(end) = (separator + 1..line_count)
+                .find(|&line| buffer.line_text(line).is_some_and(|text| text.starts_with(">>>>>>> ")))
+            else {
+                continue;
+            };
+            let conflict = (start, separator, end);
+            first_conflict.get_or_insert(conflict);
+            if cursor_line >= start && cursor_line <= end {
+                selected_conflict = Some(conflict);
+                break;
+            }
+        }
+        let Some((start, separator, end)) = selected_conflict.or(first_conflict) else {
+            self.say("No merge conflict found in this buffer");
+            return;
+        };
+
+        let original_buffer_idx = self.cur;
+        let replace_start = Pos::new(start, 0);
+        let append_newline = end + 1 < line_count;
+        let replace_end = if append_newline {
+            Pos::new(end + 1, 0)
+        } else {
+            buffer.end()
+        };
+        let ours = (start + 1..separator)
+            .filter_map(|line| buffer.line_text(line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let theirs = (separator + 1..end)
+            .filter_map(|line| buffer.line_text(line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let saved_tree = self.win_tree.clone();
+        let saved_windows = self.windows.clone();
+        let saved_active_win_id = self.active_win_id;
+        let saved_cur = self.cur;
+
+        let suffix = self.next_win_id;
+        let mut ours_buffer = Buffer::new(&format!("*merge ours {suffix}*"));
+        ours_buffer.set_text(&ours);
+        ours_buffer.read_only = true;
+        let ours_buffer_idx = self.bufs.len();
+        self.bufs.push(ours_buffer);
+
+        let mut theirs_buffer = Buffer::new(&format!("*merge incoming {suffix}*"));
+        theirs_buffer.set_text(&theirs);
+        theirs_buffer.read_only = true;
+        let theirs_buffer_idx = self.bufs.len();
+        self.bufs.push(theirs_buffer);
+
+        let mut result_buffer = Buffer::new(&format!("*merge result {suffix}*"));
+        result_buffer.set_text(&ours);
+        let result_buffer_idx = self.bufs.len();
+        self.bufs.push(result_buffer);
+
+        self.split_window_below();
+        let result_window_id = self.next_win_id - 1;
+        self.split_window_right();
+        let incoming_window_id = self.next_win_id - 1;
+        self.set_active_window(result_window_id);
+        for window in &mut self.windows {
+            if window.id == saved_active_win_id {
+                window.buf_idx = ours_buffer_idx;
+            } else if window.id == result_window_id {
+                window.buf_idx = result_buffer_idx;
+            } else if window.id == incoming_window_id {
+                window.buf_idx = theirs_buffer_idx;
+            }
+            window.cursor = Pos::default();
+            window.top = 0;
+            window.left = 0;
+        }
+        self.cur = result_buffer_idx;
+        self.merge_resolution = Some(MergeResolution {
+            saved_tree,
+            saved_windows,
+            saved_active_win_id,
+            saved_cur,
+            original_buffer_idx,
+            replace_start,
+            replace_end,
+            append_newline,
+            ours,
+            theirs,
+            result_buffer_idx,
+            ours_buffer_idx,
+            theirs_buffer_idx,
+            result_window_id,
+        });
+        self.say("Merge view: 1 ours, 2 incoming, edit result below, Enter apply, q cancel");
+    }
+
+    fn merge_resolution_key(&mut self, key: &str) -> bool {
+        if !matches!(self.mode, Mode::Normal) || self.vim_mode != VimMode::Normal {
+            return false;
+        }
+        match key {
+            "1" | "2" => {
+                let Some(session) = self.merge_resolution.as_ref() else {
+                    return false;
+                };
+                let (buffer_idx, window_id, text, label) = if key == "1" {
+                    (
+                        session.result_buffer_idx,
+                        session.result_window_id,
+                        session.ours.clone(),
+                        "current",
+                    )
+                } else {
+                    (
+                        session.result_buffer_idx,
+                        session.result_window_id,
+                        session.theirs.clone(),
+                        "incoming",
+                    )
+                };
+                self.bufs[buffer_idx].set_text(&text);
+                self.set_active_window(window_id);
+                self.cur = buffer_idx;
+                self.say(format!("Copied {label} change to result; edit it or press Enter to apply"));
+                true
+            }
+            "RET" => {
+                self.finish_merge_resolution(true);
+                true
+            }
+            "q" | "C-g" => {
+                self.finish_merge_resolution(false);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn finish_merge_resolution(&mut self, apply: bool) {
+        let Some(session) = self.merge_resolution.take() else {
+            return;
+        };
+        if apply {
+            let result = self.bufs[session.result_buffer_idx]
+                .text_in(Pos::default(), self.bufs[session.result_buffer_idx].end());
+            let mut replacement = result;
+            if session.append_newline {
+                replacement.push('\n');
+            }
+            let buffer = &mut self.bufs[session.original_buffer_idx];
+            buffer.begin_undo_group();
+            buffer.delete(session.replace_start, session.replace_end);
+            buffer.insert(session.replace_start, &replacement);
+            buffer.cursor = session.replace_start;
+            buffer.mark_active = false;
+            buffer.modified = true;
+            buffer.end_undo_group();
+        }
+
+        self.win_tree = session.saved_tree;
+        self.windows = session.saved_windows;
+        self.active_win_id = session.saved_active_win_id;
+        self.cur = session.saved_cur;
+        if apply {
+            if let Some(window) = self.windows.iter_mut().find(|w| w.id == self.active_win_id) {
+                window.cursor = session.replace_start;
+            }
+        }
+        let mut temporary_buffers = [
+            session.result_buffer_idx,
+            session.ours_buffer_idx,
+            session.theirs_buffer_idx,
+        ];
+        temporary_buffers.sort_unstable_by(|left, right| right.cmp(left));
+        for index in temporary_buffers {
+            self.bufs.remove(index);
+        }
+        self.refresh_git_info();
+        self.say(if apply {
+            "Merge conflict resolved"
+        } else {
+            "Merge resolution cancelled"
+        });
+    }
+
     /// Open a directory in a Dired buffer. The current directory is stored in
     /// Buffer::path; line metadata is reserved for the entries shown on screen.
     pub fn open_dir(&mut self, dir: &Path) {
@@ -3720,6 +3945,9 @@ impl Editor {
                     self.say(format!("Could not write to terminal: {error}"));
                 }
             }
+            return;
+        }
+        if self.merge_resolution.is_some() && self.merge_resolution_key(&key.name) {
             return;
         }
         if matches!(self.mode, Mode::Normal)

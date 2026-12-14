@@ -131,6 +131,7 @@ Emacs-style functionality for operations outside Vim's navigation and modal edit
 - `.` repeats the last Insert-mode change, including `o` / `O` line creation.
 - `ip` / `ap` select inner / around paragraphs; nested delimiter text objects can span lines.
 - `]c` / `[c` navigate merge-conflict start markers; `SPC g C` / `SPC g T` keep ours / theirs for the conflict at point.
+- `SPC g m` opens a three-pane merge resolver with ours and incoming changes above an editable result; `1` / `2` copy a side into the result, `RET` applies it, and `q` cancels.
 - Registers `+` and `*` integrate with the system clipboard; delete registers `1`–`9` are rotated in memory.
 - `n` / `N` repeat the last search forward / backward; `*` / `#` search the word under the cursor.
 - `R` enters overwrite mode; `ESC` returns to Normal mode.

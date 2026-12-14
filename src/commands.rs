@@ -1048,8 +1048,10 @@ impl Editor {
         t.push_str("  SPC g F / SPC g P   pull (fast-forward) / push\n");
         t.push_str("  SPC g z / SPC g S   create stash / list stashes\n");
         t.push_str("  SPC g Z / SPC g X   apply latest stash / drop latest stash\n");
+        t.push_str("  SPC g m             open 3-pane merge conflict resolver\n");
         t.push_str("  ]c / [c             next / previous merge-conflict marker\n");
-        t.push_str("  SPC g C / SPC g T   resolve current conflict: keep ours / theirs\n\n");
+        t.push_str("  SPC g C / SPC g T   resolve current conflict: keep ours / theirs\n");
+        t.push_str("Merge resolver: 1 = ours, 2 = incoming, edit result below, Enter = apply, q = cancel.\n\n");
 
         t.push_str("SQL QUERY BUFFER\n");
         t.push_str("  TAB / S-TAB         cycle SQL keyword and database-table completions\n");
@@ -1403,6 +1405,7 @@ pub static COMMANDS: &[(&str, Cmd)] = &[
     ("git-previous-hunk", |e| e.git_hunk(false)),
     ("git-pull", |e| e.git_pull()),
     ("git-push", |e| e.git_push()),
+    ("git-merge-resolve", |e| e.git_merge_resolve()),
     ("git-init", |e| e.git_init()),
     ("project-find-file", |e| e.project_find_file()),
     ("project-grep", |e| e.project_grep_cmd()),
