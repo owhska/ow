@@ -1423,6 +1423,43 @@ fn vim_visual_endpoint_and_case_operations() {
 }
 
 #[test]
+fn lsp_diagnostic_float_leader_binding_shows_current_line() {
+    let mut e = Editor::new();
+    let path = PathBuf::from("src/main.rs");
+    e.buf_mut().path = Some(path.clone());
+    e.lsp_diagnostics.insert(path, vec![serde_json::json!({
+        "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":3}},
+        "severity":1,
+        "source":"rust-analyzer",
+        "message":"cannot find value"
+    })]);
+
+    keys(&mut e, "SPC v d");
+    assert_eq!(
+        e.lsp_float,
+        Some(vec!["Error (rust-analyzer): cannot find value".to_string()])
+    );
+}
+
+#[test]
+fn lsp_manager_and_normal_mode_requests_are_available_without_server() {
+    let mut e = Editor::new();
+    keys(&mut e, "M-x");
+    keys(&mut e, "lsp-servers RET");
+    let Mode::Prompt(prompt) = &e.mode else {
+        panic!("LSP server picker should open");
+    };
+    assert!(prompt.choices.as_ref().unwrap().iter().any(|choice| choice.contains("rust-analyzer")));
+    assert!(prompt.choices.as_ref().unwrap().iter().any(|choice| choice.contains("vtsls")));
+
+    e.mode = Mode::Normal;
+    keys(&mut e, "K");
+    assert!(e.msg.contains("LSP is not active"));
+    keys(&mut e, "g K");
+    assert!(e.msg.contains("LSP is not active"));
+}
+
+#[test]
 fn vim_control_f_and_b_scroll_half_a_page() {
     let mut e = Editor::new();
     e.text_h = 20;

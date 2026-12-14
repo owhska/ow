@@ -137,6 +137,14 @@ Emacs-style functionality for operations outside Vim's navigation and modal edit
 - `R` enters overwrite mode; `ESC` returns to Normal mode.
 - `"{register}` selects a named register for the next operator or paste. Registers are held in memory for the current editor session.
 
+### Language Server Protocol
+
+- `M-x lsp` starts or stops the server for the current file. `M-x lsp-servers` lists supported servers and installs/updates them; `M-x lsp-diagnostics` opens the workspace diagnostics.
+- `gd` requests the LSP definition when a server is active, otherwise it retains OW's current-file heuristic. `K` opens hover documentation and `gK` opens signature help.
+- `SPC v d` displays diagnostics for the current line in a floating window.
+- The initial catalog includes rust-analyzer, gopls, Pyright, vtsls, TypeScript Language Server, Bash Language Server and YAML Language Server. vtsls is the default for TypeScript/JavaScript files; the TypeScript Language Server remains available in the manager as an alternative. npm is required for the Node-based servers; Go and rustup are required for their respective servers.
+- npm and Go server files are stored under `$XDG_DATA_HOME/ow/lsp` (or `~/.local/share/ow/lsp`); rust-analyzer is installed through rustup. OW communicates with each server over the standard LSP stdio protocol.
+
 ## Vim modal editing
 
 ### Modes
@@ -157,7 +165,7 @@ The current mode is displayed in the status line. Vim motions and operators are 
 | `w` / `b` / `e` | Next word / previous word / word end |
 | `W` / `E` / `B` / `ge` / `gE` | Big-word and backward word-end motions |
 | `gj` / `gk` | Move by a wrapped screen line |
-| `gd` / `gD` | Jump to a matching declaration in the current file (text-based heuristic) |
+| `gd` / `gD` | LSP definition; current-file text heuristic when LSP is off |
 | `g_` / `{` / `}` | Last nonblank character / previous or next paragraph |
 | `0` / `^` / `$` | Line start / first nonblank / line end |
 | `gg` / `G` | Buffer start / buffer end |

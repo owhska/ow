@@ -1545,6 +1545,11 @@ impl Editor {
                 "SPC g m" => { self.vim_pending.clear(); self.git_merge_resolve(); return true; }
                 "SPC g C" => { self.vim_pending.clear(); self.vim_resolve_conflict(true); return true; }
                 "SPC g T" => { self.vim_pending.clear(); self.vim_resolve_conflict(false); return true; }
+                "SPC v d" => {
+                    self.vim_pending.clear();
+                    self.lsp_diagnostic_float();
+                    return true;
+                }
 
                 // Project grep moved here to free <leader>g for Git.
                 "SPC SPC" => {
@@ -1717,7 +1722,7 @@ impl Editor {
                 }
 
                 // Prefixes that wait for the next key.
-                "SPC w" | "SPC w c" | "SPC r" | "SPC g" | "SPC p" | "SPC b" | "SPC c" | "SPC l" => {
+                "SPC w" | "SPC w c" | "SPC r" | "SPC g" | "SPC p" | "SPC b" | "SPC c" | "SPC l" | "SPC v" => {
                     self.vim_pending = chord;
                     self.say(format!("{} -", self.vim_pending));
                     return true;
@@ -1768,8 +1773,12 @@ impl Editor {
                     return true;
                 }
                 "d" | "D" => {
-                    self.vim_jump_declaration(n == "D");
+                    self.lsp_definition_or_fallback(n == "D");
                     self.vim_count = 0;
+                    return true;
+                }
+                "K" => {
+                    self.lsp_signature_help();
                     return true;
                 }
                 "_" => {
@@ -1839,6 +1848,10 @@ impl Editor {
             }
             "M" => {
                 self.vim_move_to_screen_middle();
+                return true;
+            }
+            "K" => {
+                self.lsp_hover();
                 return true;
             }
             _ => {}

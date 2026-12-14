@@ -49,6 +49,8 @@ pub enum PKind {
     DiredCreate(PathBuf),
     DiredRename { dir: PathBuf, source: PathBuf },
     WorkspaceDirectory,
+    LspServer,
+    LspServerAction { server_id: String },
 }
 
 enum RunEvent {
@@ -90,6 +92,18 @@ struct HttpRequestSpec {
 struct PendingSqlSchema {
     server_id: String,
     receiver: Receiver<Result<Vec<String>, String>>,
+}
+
+struct PendingLspInstall {
+    server_id: String,
+    receiver: Receiver<Result<String, String>>,
+}
+
+#[derive(Clone, Copy)]
+enum LspRequestKind {
+    Definition,
+    Hover,
+    Signature,
 }
 
 const ASYNC_FILE_LOAD_THRESHOLD: u64 = 8 * 1024 * 1024;
@@ -765,6 +779,13 @@ pub struct Editor {
     http_bearer_token: Option<String>,
     sql_schema_tables: HashMap<String, Vec<String>>,
     pending_sql_schemas: Vec<PendingSqlSchema>,
+    lsp_session: Option<crate::lsp::Session>,
+    lsp_ready: bool,
+    lsp_open_documents: HashMap<PathBuf, (usize, u64)>,
+    lsp_requests: HashMap<u64, (LspRequestKind, PathBuf)>,
+    pub(crate) lsp_diagnostics: HashMap<PathBuf, Vec<serde_json::Value>>,
+    lsp_install: Option<PendingLspInstall>,
+    pub(crate) lsp_float: Option<Vec<String>>,
     pub auto_pair: bool,
     pub kill_ring: Vec<String>,
     pub mode: Mode,
@@ -904,6 +925,13 @@ impl Editor {
             http_bearer_token: None,
             sql_schema_tables: HashMap::new(),
             pending_sql_schemas: Vec::new(),
+            lsp_session: None,
+            lsp_ready: false,
+            lsp_open_documents: HashMap::new(),
+            lsp_requests: HashMap::new(),
+            lsp_diagnostics: HashMap::new(),
+            lsp_install: None,
+            lsp_float: None,
             auto_pair: true,
             kill_ring: Vec::new(),
             mode: Mode::Normal,
@@ -3457,6 +3485,7 @@ impl Editor {
     pub fn save_current(&mut self, path: Option<PathBuf>) {
         match self.save_buffer_at(self.cur, path) {
             Ok((line_count, path, format_warning)) => {
+                self.lsp_did_save();
                 let message = format!("Wrote {} ({line_count} lines)", path.display());
                 self.say(match format_warning {
                     Some(warning) => format!("{message}; {warning}"),
@@ -3738,6 +3767,9 @@ impl Editor {
         redraw |= self.poll_sql_query();
         redraw |= self.poll_http_request();
         redraw |= self.poll_sql_schemas();
+        redraw |= self.poll_lsp();
+        redraw |= self.sync_lsp_document();
+        redraw |= self.poll_lsp_install();
         redraw |= self.poll_git_operation();
         redraw |= self.update_git_operation_status();
         redraw |= self.update_run_elapsed();
@@ -3916,6 +3948,7 @@ impl Editor {
             return;
         }
         let Some(key) = keys::parse(&ev) else { return };
+        self.lsp_float = None;
         let key_name = key.name.clone();
         if self.buf().kind == BufKind::Terminal {
             if self.terminal_ctrl_x_pending {
@@ -5054,6 +5087,8 @@ impl Editor {
                 }
             }
             PKind::Command => { self.remember_command(value.trim()); self.run(value.trim()); },
+            PKind::LspServer => self.lsp_server_selected(&value),
+            PKind::LspServerAction { server_id } => self.lsp_server_action(&server_id, &value),
             PKind::Goto => {
                 let (l, c) = match value.trim().split_once(':') {
                     Some((l, c)) => (l, c.parse::<usize>().unwrap_or(1).saturating_sub(1)),

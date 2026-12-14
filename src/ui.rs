@@ -9,7 +9,7 @@ use crate::syntax::{
 };
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::widgets::Widget;
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap};
 use ratatui::Frame;
 use std::collections::HashMap;
 use std::path::Path;
@@ -1340,6 +1340,44 @@ fn render_prompt_results_popup(
     input_cursor
 }
 
+fn render_lsp_float(buffer: &mut ratatui::buffer::Buffer, area: Rect, lines: &[String]) {
+    if area.width < 12 || area.height < 5 {
+        return;
+    }
+    let max_width = area.width.saturating_sub(4).min(76) as usize;
+    let content_width = lines.iter()
+        .map(|line| unicode_width::UnicodeWidthStr::width(line.as_str()))
+        .max().unwrap_or(1).min(max_width.saturating_sub(4)).max(1);
+    let width = (content_width + 4).min(area.width as usize) as u16;
+    let max_height = area.height.saturating_sub(2);
+    let content_rows = lines
+        .iter()
+        .flat_map(|line| line.lines())
+        .map(|line| {
+            unicode_width::UnicodeWidthStr::width(line)
+                .max(1)
+                .div_ceil(content_width)
+        })
+        .sum::<usize>()
+        .max(1);
+    let height = (content_rows.min(max_height.saturating_sub(2) as usize) + 2) as u16;
+    let rect = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    );
+    Clear.render(rect, buffer);
+    Paragraph::new(lines.join("\n"))
+        .wrap(Wrap { trim: false })
+        .style(Style::default().fg(c(FG)).bg(Color::DarkGray))
+        .block(Block::default()
+            .title(" LSP Diagnostics ")
+            .borders(Borders::ALL)
+            .border_style(fg(c(INFO))))
+        .render(rect, buffer);
+}
+
 pub fn render(frame: &mut Frame, editor: &mut Editor) {
     let area = frame.area();
     let (width, height) = (area.width as usize, area.height as usize);
@@ -1469,6 +1507,10 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
                 cursor = Some((1.min(tree_width.saturating_sub(1)), y as u16));
             }
         }
+    }
+
+    if let Some(lines) = &editor.lsp_float {
+        render_lsp_float(frame_buffer, area, lines);
     }
 
     // ---- echo area
