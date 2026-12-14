@@ -1977,12 +1977,16 @@ impl Editor {
         t.push_str("  SPC <arrows>        resize window\n");
         t.push_str("  SPC r r             replace word under cursor\n\n");
         t.push_str("  SPC v d             show diagnostics for the current line\n");
-        t.push_str("  M-x lsp             activate / deactivate LSP for the current file\n");
+        t.push_str("  SPC v w w           search workspace symbols\n");
+        t.push_str("  SPC v c a           show code actions\n");
+        t.push_str("  SPC v r r           list references\n");
+        t.push_str("  SPC v r n           rename symbol\n");
+        t.push_str("  ]d / d[             next / previous diagnostic\n");
+        t.push_str("  M-x lsp             toggle LSP; preference saved in ~/.config/ow/lsp\n");
         t.push_str("  M-x lsp-servers     install / update a language server\n");
         t.push_str("  M-x lsp-diagnostics list workspace diagnostics\n");
         t.push_str("  Insert completion combines local/project and LSP suggestions\n");
-        t.push_str("  SPC v ww / ca / rr / rn workspace symbols / code action / references / rename\n");
-        t.push_str("  ]d / d[            next / previous diagnostic\n\n");
+        t.push_str("\n");
 
         t.push_str("LEADER — GIT (SPC g)\n");
         t.push_str("  SPC g s             repository status\n");

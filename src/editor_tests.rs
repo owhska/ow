@@ -1456,6 +1456,18 @@ fn configured_lsp_leader_mappings_reach_their_handlers() {
 }
 
 #[test]
+fn describe_bindings_documents_lsp_shortcuts() {
+    let mut e = Editor::new();
+    keys(&mut e, "C-h b");
+
+    let help = e.buf().text();
+    for binding in ["SPC v w w", "SPC v c a", "SPC v r r", "SPC v r n", "]d / d["] {
+        assert!(help.contains(binding), "missing {binding} in describe-bindings");
+    }
+    assert!(help.contains("~/.config/ow/lsp"));
+}
+
+#[test]
 fn diagnostic_navigation_supports_bracket_and_d_bracket_mappings() {
     let mut e = Editor::new();
     let path = PathBuf::from("src/main.rs");
