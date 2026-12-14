@@ -1295,6 +1295,147 @@ fn vim_resolves_conflict_keeping_ours() {
 }
 
 #[test]
+fn vim_big_word_and_previous_end_motions() {
+    let mut e = Editor::new();
+    e.buf_mut().set_text("one.two three");
+
+    keys(&mut e, "W");
+    assert_eq!(e.buf().cursor, Pos::new(0, 8));
+    e.buf_mut().cursor = Pos::new(0, 0);
+    keys(&mut e, "E");
+    assert_eq!(e.buf().cursor, Pos::new(0, 6));
+    e.buf_mut().cursor = Pos::new(0, 9);
+    keys(&mut e, "B");
+    assert_eq!(e.buf().cursor, Pos::new(0, 8));
+    keys(&mut e, "g e");
+    assert_eq!(e.buf().cursor, Pos::new(0, 6));
+}
+
+#[test]
+fn vim_word_end_and_paragraph_motions() {
+    let mut e = Editor::new();
+    e.buf_mut().set_text("foo,bar baz");
+
+    e.buf_mut().cursor = Pos::new(0, 4);
+    keys(&mut e, "g e");
+    assert_eq!(e.buf().cursor, Pos::new(0, 3));
+    keys(&mut e, "g E");
+    assert_eq!(e.buf().cursor, Pos::new(0, 6));
+
+    e.buf_mut().cursor = Pos::new(0, 0);
+    keys(&mut e, "W");
+    assert_eq!(e.buf().cursor, Pos::new(0, 8));
+    keys(&mut e, "B");
+    assert_eq!(e.buf().cursor, Pos::new(0, 0));
+    keys(&mut e, "g _");
+    assert_eq!(e.buf().cursor, Pos::new(0, 10));
+
+    e.buf_mut().set_text("one\n\nthree\nfour");
+    e.buf_mut().cursor = Pos::new(0, 0);
+    keys(&mut e, "}");
+    assert_eq!(e.buf().cursor.line, 1);
+    e.buf_mut().cursor = Pos::new(3, 0);
+    keys(&mut e, "{");
+    assert_eq!(e.buf().cursor.line, 1);
+}
+
+#[test]
+fn vim_wrapped_motions_and_screen_positions() {
+    let mut e = Editor::new();
+    e.wrap = true;
+    e.text_w = 10;
+    e.text_h = 10;
+    e.buf_mut().set_text("abcdefghijk\nuvwxyz");
+    e.buf_mut().cursor = Pos::new(0, 8);
+
+    keys(&mut e, "g j");
+    assert_eq!(e.buf().cursor, Pos::new(1, 2));
+    keys(&mut e, "g k");
+    assert_eq!(e.buf().cursor, Pos::new(0, 8));
+
+    e.buf_mut()
+        .set_text(&(0..100).map(|line| line.to_string()).collect::<Vec<_>>().join("\n"));
+    e.buf_mut().top = 5;
+    e.buf_mut().cursor = Pos::new(20, 0);
+    keys(&mut e, "M");
+    assert_eq!(e.buf().cursor.line, 10);
+    keys(&mut e, "z z");
+    assert_eq!(e.buf().top, 5);
+    keys(&mut e, "z t");
+    assert_eq!(e.buf().top, 10);
+    keys(&mut e, "z b");
+    assert_eq!(e.buf().top, 1);
+}
+
+#[test]
+fn vim_declaration_jumps_use_current_file_declarations() {
+    let mut e = Editor::new();
+    e.buf_mut().set_text("let target = 1;\nfn block() {\nlet target = 2;\nuse(target);\n}");
+    e.buf_mut().cursor = Pos::new(3, 5);
+
+    keys(&mut e, "g d");
+    assert_eq!(e.buf().cursor, Pos::new(2, 4));
+    keys(&mut e, "g D");
+    assert_eq!(e.buf().cursor, Pos::new(0, 4));
+}
+
+#[test]
+fn vim_case_join_reflow_and_line_restore() {
+    let mut e = Editor::new();
+    e.buf_mut().set_text("FOO Bar\nnext");
+    keys(&mut e, "g u w");
+    assert_eq!(e.buf().lines[0], "foo Bar");
+    e.buf_mut().cursor = Pos::new(0, 0);
+    keys(&mut e, "g U w");
+    assert_eq!(e.buf().lines[0], "FOO Bar");
+    e.buf_mut().set_text("Foo bar");
+    keys(&mut e, "g ~ w");
+    assert_eq!(e.buf().lines[0], "fOO bar");
+
+    e.buf_mut().set_text("one\n two");
+    keys(&mut e, "g J");
+    assert_eq!(e.buf().lines, vec!["one two"]);
+
+    e.buf_mut().set_text("This is a paragraph that\nshould be wrapped.");
+    e.text_w = 16;
+    keys(&mut e, "g w i p");
+    assert_eq!(e.buf().lines.join(" "), "This is a paragraph that should be wrapped.");
+
+    e.buf_mut().set_text("original");
+    keys(&mut e, "A changed ESC U");
+    assert_eq!(e.buf().lines, vec!["original"]);
+}
+
+#[test]
+fn vim_visual_endpoint_and_case_operations() {
+    let mut e = Editor::new();
+    e.buf_mut().set_text("Abc");
+    keys(&mut e, "v l o");
+    assert_eq!(e.buf().cursor, Pos::new(0, 0));
+    assert_eq!(e.buf().mark, Some(Pos::new(0, 1)));
+    keys(&mut e, "U");
+    assert_eq!(e.buf().lines, vec!["ABc"]);
+    assert_eq!(e.vim_mode, VimMode::Normal);
+    keys(&mut e, "0 v l o u");
+    assert_eq!(e.buf().lines, vec!["abc"]);
+    keys(&mut e, "0 v l o ~");
+    assert_eq!(e.buf().lines, vec!["ABc"]);
+}
+
+#[test]
+fn vim_control_f_and_b_scroll_half_a_page() {
+    let mut e = Editor::new();
+    e.text_h = 20;
+    e.buf_mut().set_text(&(0..100).map(|line| line.to_string()).collect::<Vec<_>>().join("\n"));
+    e.buf_mut().cursor = Pos::new(10, 0);
+
+    keys(&mut e, "C-f");
+    assert_eq!(e.buf().cursor.line, 19);
+    keys(&mut e, "C-b");
+    assert_eq!(e.buf().cursor.line, 10);
+}
+
+#[test]
 fn merge_resolver_copies_incoming_change_and_applies_result() {
     let dir = tmpdir("merge-resolver");
     let mut e = Editor::new();

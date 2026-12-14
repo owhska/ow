@@ -155,8 +155,14 @@ The current mode is displayed in the status line. Vim motions and operators are 
 |---|---|
 | `h` / `j` / `k` / `l` | Left / down / up / right |
 | `w` / `b` / `e` | Next word / previous word / word end |
+| `W` / `E` / `B` / `ge` / `gE` | Big-word and backward word-end motions |
+| `gj` / `gk` | Move by a wrapped screen line |
+| `gd` / `gD` | Jump to a matching declaration in the current file (text-based heuristic) |
+| `g_` / `{` / `}` | Last nonblank character / previous or next paragraph |
 | `0` / `^` / `$` | Line start / first nonblank / line end |
 | `gg` / `G` | Buffer start / buffer end |
+| `M` / `zz` / `zt` / `zb` | Middle of screen / center, top, or bottom cursor position |
+| `C-f` / `C-b` | Scroll forward / backward by half a page |
 | `C-u` / `C-d` | Scroll up / down |
 | `i` / `I` | Insert at cursor / first nonblank |
 | `a` / `A` | Append after cursor / end of line |
@@ -170,6 +176,9 @@ The current mode is displayed in the status line. Vim motions and operators are 
 | `x` / `D` / `Y` | Delete character / to line end / yank line |
 | `p` / `P` | Paste after / before cursor |
 | `r{char}` / `~` | Replace character / toggle case |
+| `gJ` / `gwip` | Join lines without a space / reflow paragraph |
+| `g~{motion}` / `gu{motion}` / `gU{motion}` | Toggle / lowercase / uppercase text |
+| `U` | Restore the current line to its previous changed state |
 | `.` | Repeat the last Insert-mode change (`i/a/o/O/R` and typed edits) |
 | `C-n` | Multi-cursor edit all occurrences of the word under point |
 | `u` / `C-r` | Undo / redo |
@@ -193,6 +202,8 @@ The current mode is displayed in the status line. Vim motions and operators are 
 - `d`: delete selection.
 - `y`: yank selection.
 - `c`: change selection.
+- `o` / `O`: move the active end of the selection.
+- `u` / `U` / `~`: lowercase / uppercase / toggle case.
 - `C-v`: rectangular block selection; `d` deletes, `y` yanks, `c` changes the block.
 - `ESC`: return to Normal mode.
 

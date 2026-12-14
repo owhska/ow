@@ -4,9 +4,13 @@ impl Editor {
     pub fn handle_vim_key(&mut self, key: Key) -> bool {
         let is_vertical = (self.buf().kind == BufKind::Dired || self.vim_mode != VimMode::Insert)
             && matches!(key.name.as_str(), "j" | "k" | "<up>" | "<down>");
+        let is_wrapped_vertical = self.vim_pending == "g" && matches!(key.name.as_str(), "j" | "k");
         if !is_vertical {
             self.vim_goal_col = None;
             self.buf_mut().goal = None;
+        }
+        if !is_vertical && !is_wrapped_vertical {
+            self.vim_display_goal_col = None;
         }
         if self.buf().kind == BufKind::Dired {
             let n = key.name.as_str();
@@ -451,8 +455,415 @@ impl Editor {
         buffer.cursor.col = goal.min(buffer.line_len(line));
     }
 
+    fn vim_move_wrapped_line(&mut self, down: bool, count: usize) {
+        if !self.wrap {
+            for _ in 0..count.max(1) {
+                self.vim_move_vertical(down);
+            }
+            return;
+        }
+
+        let width = self.text_w.saturating_sub(4).max(1);
+        let buffer = self.buf();
+        let mut visual_lines = Vec::new();
+        for line_index in 0..buffer.line_count() {
+            let line = buffer.line_text(line_index).unwrap_or_default();
+            for (start, end) in crate::editor::wrap_segments(&line, buffer.tab_width, width) {
+                visual_lines.push((line_index, start, end));
+            }
+        }
+        if visual_lines.is_empty() {
+            return;
+        }
+
+        let cursor = buffer.cursor;
+        let line = buffer.line_text(cursor.line).unwrap_or_default();
+        let display_column = crate::editor::display_col(&line, cursor.col, buffer.tab_width);
+        let current = visual_lines
+            .iter()
+            .enumerate()
+            .find(|(index, (line_index, start, end))| {
+                let last_segment = visual_lines
+                    .get(index + 1)
+                    .is_none_or(|(next_line, _, _)| *next_line != cursor.line);
+                *line_index == cursor.line
+                    && display_column >= *start
+                    && (display_column < *end || (last_segment && display_column <= *end))
+            })
+            .map(|(index, _)| index)
+            .unwrap_or_else(|| {
+                visual_lines.iter().rposition(|(line_index, _, _)| *line_index == cursor.line).unwrap_or(0)
+            });
+        let goal = *self.vim_display_goal_col.get_or_insert(display_column.saturating_sub(visual_lines[current].1));
+        let target = if down {
+            current.saturating_add(count).min(visual_lines.len() - 1)
+        } else {
+            current.saturating_sub(count)
+        };
+        let (target_line, start, end) = visual_lines[target];
+        let target_display = start.saturating_add(goal).min(end);
+        let target_text = self.buf().line_text(target_line).unwrap_or_default();
+        let col = crate::editor::col_from_display(&target_text, target_display, self.buf().tab_width);
+        self.buf_mut().cursor = Pos::new(target_line, col);
+    }
+
+    fn vim_word_forward_big(&self, mut position: Pos, count: usize) -> Pos {
+        let buffer = self.buf();
+        for _ in 0..count.max(1) {
+            while buffer.char_at(position).is_some_and(|c| !c.is_whitespace()) {
+                let Some(next) = buffer.next_pos(position) else { break };
+                position = next;
+            }
+            while buffer.char_at(position).is_some_and(char::is_whitespace) {
+                let Some(next) = buffer.next_pos(position) else { break };
+                position = next;
+            }
+        }
+        position
+    }
+
+    fn vim_word_backward_big(&self, mut position: Pos, count: usize) -> Pos {
+        let buffer = self.buf();
+        for _ in 0..count.max(1) {
+            if let Some(previous) = buffer.prev_pos(position) {
+                position = previous;
+            }
+            while buffer.char_at(position).is_some_and(char::is_whitespace) {
+                let Some(previous) = buffer.prev_pos(position) else { break };
+                position = previous;
+            }
+            while let Some(previous) = buffer.prev_pos(position) {
+                if buffer.char_at(previous).is_none_or(char::is_whitespace) {
+                    break;
+                }
+                position = previous;
+            }
+        }
+        position
+    }
+
+    fn vim_word_end_backward(&self, mut position: Pos, count: usize, big: bool) -> Pos {
+        let buffer = self.buf();
+        let class = |character: char| {
+            if character.is_whitespace() {
+                0
+            } else if big || crate::buffer::is_word(character) {
+                1
+            } else {
+                2
+            }
+        };
+        for _ in 0..count.max(1) {
+            if let Some(previous) = buffer.prev_pos(position) {
+                position = previous;
+            }
+            while buffer.char_at(position).is_some_and(char::is_whitespace) {
+                let Some(previous) = buffer.prev_pos(position) else { break };
+                position = previous;
+            }
+            let Some(current) = buffer.char_at(position) else { continue };
+            let current_class = class(current);
+            while let Some(next) = buffer.next_pos(position) {
+                if !buffer.char_at(next).is_some_and(|character| class(character) == current_class) {
+                    break;
+                }
+                position = next;
+            }
+        }
+        position
+    }
+
+    pub(crate) fn vim_scroll_half_page(&mut self, down: bool) {
+        let amount = (self.text_h.saturating_sub(2) / 2).max(1);
+        let buffer = self.buf_mut();
+        let last = buffer.line_count().saturating_sub(1);
+        if down {
+            buffer.top = buffer.top.saturating_add(amount).min(last);
+            buffer.cursor.line = buffer.cursor.line.saturating_add(amount).min(last);
+        } else {
+            buffer.top = buffer.top.saturating_sub(amount);
+            buffer.cursor.line = buffer.cursor.line.saturating_sub(amount);
+        }
+        buffer.cursor.col = buffer.cursor.col.min(buffer.line_len(buffer.cursor.line));
+    }
+
+    fn vim_restore_line(&mut self) {
+        let line = self.buf().cursor.line;
+        if self.buf_mut().restore_line(line) {
+            self.buf_mut().cursor = Pos::new(line, 0);
+            self.say("Restored line");
+        } else {
+            self.say("No recent single-line change to restore");
+        }
+    }
+
+    fn vim_jump_declaration(&mut self, global: bool) {
+        let Some(identifier) = self.word_under_cursor() else {
+            self.say("No identifier under cursor");
+            return;
+        };
+        let cursor_line = self.buf().cursor.line;
+        let mut declarations = Vec::new();
+        for line_index in 0..self.buf().line_count() {
+            let line = self.buf().line_text(line_index).unwrap_or_default();
+            let characters: Vec<char> = line.chars().collect();
+            let needle: Vec<char> = identifier.chars().collect();
+            let Some(column) = find_identifier(&characters, &needle) else { continue };
+            if is_declaration_line(&characters, column, needle.len()) {
+                declarations.push((line_index, column));
+            }
+        }
+        let location = if global {
+            declarations.first().copied()
+        } else {
+            declarations
+                .iter()
+                .copied()
+                .filter(|(line, _)| *line <= cursor_line)
+                .last()
+                .or_else(|| declarations.first().copied())
+        };
+        if let Some((line, col)) = location {
+            self.buf_mut().cursor = Pos::new(line, col);
+        } else {
+            self.say(format!("No declaration found for {identifier} in this file"));
+        }
+    }
+
+    fn vim_join_line(&mut self, count: usize) {
+        let line = self.buf().cursor.line;
+        self.buf_mut().begin_undo_group();
+        for _ in 0..count.max(1) {
+            if line + 1 >= self.buf().line_count() {
+                break;
+            }
+            let end = Pos::new(line, self.buf().line_len(line));
+            self.buf_mut().delete(end, Pos::new(line + 1, 0));
+        }
+        let col = self.buf().cursor.col.min(self.buf().line_len(line));
+        self.buf_mut().cursor = Pos::new(line, col);
+        self.buf_mut().end_undo_group();
+    }
+
+    fn vim_reflow_paragraph(&mut self) {
+        let buffer = self.buf();
+        let mut first = buffer.cursor.line;
+        let mut last = buffer.cursor.line;
+        while first > 0 && buffer.line_text(first - 1).is_some_and(|line| !line.trim().is_empty()) {
+            first -= 1;
+        }
+        while last + 1 < buffer.line_count()
+            && buffer.line_text(last + 1).is_some_and(|line| !line.trim().is_empty())
+        {
+            last += 1;
+        }
+        let lines = (first..=last)
+            .filter_map(|line| buffer.line_text(line))
+            .collect::<Vec<_>>();
+        let indentation = lines.first().map(|line| {
+            line.chars().take_while(|character| character.is_whitespace()).collect::<String>()
+        }).unwrap_or_default();
+        let words = lines.iter().flat_map(|line| line.split_whitespace()).collect::<Vec<_>>();
+        let width = if self.text_w > 0 {
+            self.text_w.saturating_sub(indentation.chars().count() + 4).max(1)
+        } else {
+            76
+        };
+        let mut output = Vec::new();
+        let mut current = indentation.clone();
+        for word in words {
+            let separator = usize::from(current.trim() != "");
+            if current.chars().count() + separator + word.chars().count() > width
+                && current.trim() != ""
+            {
+                output.push(std::mem::replace(&mut current, indentation.clone()));
+            }
+            if current.trim() != "" {
+                current.push(' ');
+            }
+            current.push_str(word);
+        }
+        if !current.trim().is_empty() || output.is_empty() {
+            output.push(current);
+        }
+        let replacement = output.join("\n");
+        let append_newline = last + 1 < buffer.line_count();
+        let start = Pos::new(first, 0);
+        let end = if append_newline { Pos::new(last + 1, 0) } else { buffer.end() };
+        let cursor_col = buffer.cursor.col;
+        let replacement = if append_newline {
+            format!("{replacement}\n")
+        } else {
+            replacement
+        };
+        let buffer = self.buf_mut();
+        buffer.begin_undo_group();
+        buffer.delete(start, end);
+        buffer.insert(start, &replacement);
+        buffer.cursor = Pos::new(first, cursor_col.min(buffer.line_len(first)));
+        buffer.end_undo_group();
+    }
+
+    fn vim_word_end_forward(&self, mut position: Pos, count: usize, big: bool) -> Pos {
+        let buffer = self.buf();
+        let class = |character: char| {
+            if character.is_whitespace() {
+                0
+            } else if big || crate::buffer::is_word(character) {
+                1
+            } else {
+                2
+            }
+        };
+        for iteration in 0..count.max(1) {
+            if iteration > 0 {
+                if let Some(next) = buffer.next_pos(position) {
+                    position = next;
+                }
+            }
+            while buffer.char_at(position).is_some_and(char::is_whitespace) {
+                let Some(next) = buffer.next_pos(position) else { break };
+                position = next;
+            }
+            let Some(current) = buffer.char_at(position) else { continue };
+            let current_class = class(current);
+            while let Some(next) = buffer.next_pos(position) {
+                if !buffer.char_at(next).is_some_and(|character| class(character) == current_class) {
+                    break;
+                }
+                position = next;
+            }
+        }
+        position
+    }
+
+    fn vim_move_to_last_nonblank(&mut self) {
+        let buffer = self.buf_mut();
+        let text = buffer.line_text(buffer.cursor.line).unwrap_or_default();
+        buffer.cursor.col = text.chars()
+            .enumerate()
+            .filter(|(_, character)| !character.is_whitespace())
+            .map(|(column, _)| column)
+            .last()
+            .unwrap_or(0);
+    }
+
+    fn vim_move_to_screen_middle(&mut self) {
+        let height = self.text_h.max(1);
+        let buffer = self.buf_mut();
+        let line = buffer.top.saturating_add(height / 2).min(buffer.line_count().saturating_sub(1));
+        buffer.cursor.line = line;
+        buffer.cursor.col = buffer.cursor.col.min(buffer.line_len(line));
+    }
+
+    fn vim_apply_screen_position(&mut self, command: &str) {
+        let height = self.text_h.max(1);
+        match command {
+            "z" => {
+                let buffer = self.buf_mut();
+                buffer.top = buffer.cursor.line.saturating_sub(height / 2);
+            }
+            "t" => {
+                let buffer = self.buf_mut();
+                buffer.top = buffer.cursor.line;
+            }
+            "b" => {
+                let buffer = self.buf_mut();
+                buffer.top = buffer.cursor.line.saturating_sub(height.saturating_sub(1));
+            }
+            _ => self.say("Unsupported screen position"),
+        }
+    }
+
+    fn vim_transform_visual(&mut self, operation: char) {
+        if self.vim_mode == VimMode::VisualBlock {
+            let Some((first, last, left, right)) = self.vim_block_bounds() else { return };
+            self.buf_mut().begin_undo_group();
+            for line in (first..=last).rev() {
+                let length = self.buf().line_len(line);
+                let start = left.min(length);
+                let end = (right + 1).min(length);
+                if start >= end {
+                    continue;
+                }
+                let text = self.buf().text_in(Pos::new(line, start), Pos::new(line, end));
+                let replacement = transform_case(&text, operation);
+                let buffer = self.buf_mut();
+                buffer.delete(Pos::new(line, start), Pos::new(line, end));
+                buffer.insert(Pos::new(line, start), &replacement);
+            }
+            self.buf_mut().end_undo_group();
+            let col = left.min(self.buf().line_len(first));
+            self.buf_mut().cursor = Pos::new(first, col);
+        } else {
+            let buffer = self.buf();
+            let Some(mark) = buffer.mark else { return };
+            let cursor = buffer.cursor;
+            let (start, end) = if self.vim_mode == VimMode::VisualLine {
+                let first = mark.line.min(cursor.line);
+                let last = mark.line.max(cursor.line);
+                (
+                    Pos::new(first, 0),
+                    if last + 1 < buffer.line_count() {
+                        Pos::new(last + 1, 0)
+                    } else {
+                        buffer.end()
+                    },
+                )
+            } else {
+                let (start, mut end) = if mark <= cursor { (mark, cursor) } else { (cursor, mark) };
+                if let Some(next) = buffer.next_pos(end) {
+                    end = next;
+                }
+                (start, end)
+            };
+            let text = buffer.text_in(start, end);
+            let replacement = transform_case(&text, operation);
+            let buffer = self.buf_mut();
+            buffer.begin_undo_group();
+            buffer.delete(start, end);
+            buffer.insert(start, &replacement);
+            buffer.end_undo_group();
+            buffer.cursor = start;
+        }
+        self.buf_mut().mark_active = false;
+        self.vim_mode = VimMode::Normal;
+    }
+
     fn handle_vim_visual(&mut self, key: Key) -> bool {
         let n = key.name.as_str();
+
+        if self.vim_pending == "z" {
+            self.vim_pending.clear();
+            self.vim_apply_screen_position(n);
+            return true;
+        }
+        if self.vim_pending == "g" {
+            self.vim_pending.clear();
+            match n {
+                "e" | "E" => {
+                    let position = self.vim_word_end_backward(self.buf().cursor, 1, n == "E");
+                    self.buf_mut().cursor = position;
+                    return true;
+                }
+                "j" | "k" => {
+                    self.vim_move_wrapped_line(n == "j", 1);
+                    return true;
+                }
+                "_" => {
+                    self.vim_move_to_last_nonblank();
+                    return true;
+                }
+                "~" => {
+                    self.vim_transform_visual('~');
+                    return true;
+                }
+                _ => {}
+            }
+        } else if n == "g" {
+            self.vim_pending = "g".to_string();
+            return true;
+        }
 
         if self.vim_pending == "SPC" || self.vim_pending == "SPC c" {
             let chord = format!("{} {}", self.vim_pending, n);
@@ -484,6 +895,22 @@ impl Editor {
             "ESC" | "C-[" | "C-g" => {
                 self.vim_mode = VimMode::Normal;
                 self.buf_mut().mark_active = false;
+                return true;
+            }
+            "o" | "O" => {
+                let buffer = self.buf_mut();
+                if let Some(mark) = buffer.mark {
+                    buffer.mark = Some(buffer.cursor);
+                    buffer.cursor = mark;
+                }
+                return true;
+            }
+            "u" | "U" => {
+                self.vim_transform_visual(if n == "u" { 'u' } else { 'U' });
+                return true;
+            }
+            "~" => {
+                self.vim_transform_visual('~');
                 return true;
             }
 
@@ -571,6 +998,11 @@ impl Editor {
                 self.vim_forward_word();
                 return true;
             }
+            "W" => {
+                let position = self.vim_word_forward_big(self.buf().cursor, 1);
+                self.buf_mut().cursor = position;
+                return true;
+            }
             "b" => {
                 let cursor = self.buf().cursor;
                 self.bwd_word();
@@ -579,18 +1011,52 @@ impl Editor {
                 }
                 return true;
             }
+            "B" => {
+                let position = self.vim_word_backward_big(self.buf().cursor, 1);
+                self.buf_mut().cursor = position;
+                return true;
+            }
             "e" => {
                 self.vim_forward_end_word();
                 return true;
             }
+            "E" => {
+                let position = self.vim_word_end_forward(self.buf().cursor, 1, true);
+                self.buf_mut().cursor = position;
+                return true;
+            }
+            "M" => {
+                self.vim_move_to_screen_middle();
+                return true;
+            }
+            "{" => {
+                self.backward_paragraph();
+                return true;
+            }
+            "}" => {
+                self.forward_paragraph();
+                return true;
+            }
+            "z" => {
+                self.vim_pending = "z".to_string();
+                return true;
+            }
 
             // Page navigation is Vim-owned; never reuse Emacs cursor motions.
-            "C-f" | "C-d" => {
+            "C-f" => {
+                self.vim_scroll_half_page(true);
+                return true;
+            }
+            "C-d" => {
                 self.scroll_down();
                 return true;
             }
             "C-b" | "C-u" => {
-                self.scroll_up();
+                if n == "C-b" {
+                    self.vim_scroll_half_page(false);
+                } else {
+                    self.scroll_up();
+                }
                 return true;
             }
 
@@ -689,6 +1155,12 @@ impl Editor {
     // -------------------------------------------------------- Normal Mode
     fn handle_vim_normal(&mut self, key: Key) -> bool {
         let n = key.name.as_str();
+
+        if self.vim_pending == "z" {
+            self.vim_pending.clear();
+            self.vim_apply_screen_position(n);
+            return true;
+        }
 
         // Conflict navigation: ]c / [c.
         if self.vim_pending == "]" || self.vim_pending == "[" {
@@ -853,12 +1325,36 @@ impl Editor {
             }
             if self.vim_pending == "op-g" {
                 self.vim_pending.clear();
-                if n=="g" {
-                    let start=self.buf().cursor;
-                    let end=Pos::new(0,0);
-                    self.vim_apply_operator(op,start,end,true);
-                    self.vim_op=None; self.vim_count=0; self.vim_operator_count=0;
-                } else { self.vim_op=None; self.say("Operator cancelled"); }
+                let start = self.buf().cursor;
+                let count = self.vim_operator_count.max(1) * self.vim_count.max(1);
+                let (end, linewise) = match n {
+                    "g" => (Pos::new(0, 0), true),
+                    "_" => {
+                        let text = self.buf().line_text(start.line).unwrap_or_default();
+                        let col = text.chars().enumerate()
+                            .filter(|(_, character)| !character.is_whitespace())
+                            .map(|(column, _)| column)
+                            .last()
+                            .unwrap_or(start.col);
+                        let end = Pos::new(start.line, col);
+                        (self.buf().next_pos(end).unwrap_or(end), false)
+                    }
+                    "e" | "E" => {
+                        let position = self.vim_word_end_backward(start, count, n == "E");
+                        (self.buf().next_pos(position).unwrap_or(position), false)
+                    }
+                    _ => {
+                        self.vim_op = None;
+                        self.vim_count = 0;
+                        self.vim_operator_count = 0;
+                        self.say("Unsupported g motion");
+                        return true;
+                    }
+                };
+                self.vim_apply_operator(op, start, end, linewise);
+                self.vim_op = None;
+                self.vim_count = 0;
+                self.vim_operator_count = 0;
                 return true;
             }
             if self.vim_pending == "op-i" || self.vim_pending == "op-a" {
@@ -890,7 +1386,9 @@ impl Editor {
                 end=Pos::new((start.line+count-1).min(self.buf().line_count()-1),0);
             } else { match n {
                 "w" => end=self.vim_word_forward_pos(start,count),
+                "W" => end=self.vim_word_forward_big(start,count),
                 "b" => end=self.vim_word_backward_pos(start,count),
+                "B" => end=self.vim_word_backward_big(start,count),
                 "e" => {
                     end=start;
                     for _ in 0..count {
@@ -900,6 +1398,10 @@ impl Editor {
                     }
                     self.buf_mut().cursor=start;
                     if let Some(next)=self.buf().next_pos(end) { end=next; }
+                }
+                "E" => {
+                    end = self.vim_word_end_forward(start, count, true);
+                    if let Some(next) = self.buf().next_pos(end) { end = next; }
                 }
                 "$" => { linewise=false; end=Pos::new(start.line,(start.line..(start.line+count).min(self.buf().line_count())).last().map(|l| self.buf().line_len(l)).unwrap_or(start.col)); }
                 "0" | "^" | "_" => { end=Pos::new(start.line, if n=="0" {0} else {self.buf().indent_of(start.line).chars().count()}); }
@@ -1243,17 +1745,73 @@ impl Editor {
             return true;
         }
 
-        // 'gg' sequence.
+        // Vim's g-prefixed motions and operators.
         if self.vim_pending == "g" {
             self.vim_pending.clear();
-
-            if n == "g" {
-                let target=if self.vim_count>0 { self.vim_count.saturating_sub(1) } else {0};
-                let last=self.buf().line_count().saturating_sub(1);
-                self.buf_mut().cursor=Pos::new(target.min(last),0);
-                self.vim_count=0;
-                return true;
+            match n {
+                "g" => {
+                    let target = if self.vim_count > 0 { self.vim_count - 1 } else { 0 };
+                    let last = self.buf().line_count().saturating_sub(1);
+                    self.buf_mut().cursor = Pos::new(target.min(last), 0);
+                    self.vim_count = 0;
+                    return true;
+                }
+                "e" | "E" => {
+                    let position = self.vim_word_end_backward(self.buf().cursor, self.vim_count.max(1), n == "E");
+                    self.buf_mut().cursor = position;
+                    self.vim_count = 0;
+                    return true;
+                }
+                "j" | "k" => {
+                    self.vim_move_wrapped_line(n == "j", self.vim_count.max(1));
+                    self.vim_count = 0;
+                    return true;
+                }
+                "d" | "D" => {
+                    self.vim_jump_declaration(n == "D");
+                    self.vim_count = 0;
+                    return true;
+                }
+                "_" => {
+                    self.vim_move_to_last_nonblank();
+                    self.vim_count = 0;
+                    return true;
+                }
+                "J" => {
+                    self.vim_join_line(self.vim_count.max(1));
+                    self.vim_count = 0;
+                    return true;
+                }
+                "~" | "u" | "U" => {
+                    self.vim_op = Some(n.chars().next().unwrap());
+                    self.vim_operator_count = self.vim_count.max(1);
+                    self.vim_count = 0;
+                    self.say(format!("{n}-"));
+                    return true;
+                }
+                "w" => {
+                    self.vim_pending = "gw".to_string();
+                    return true;
+                }
+                _ => {}
             }
+        }
+        if self.vim_pending == "gw" {
+            self.vim_pending = if n == "i" { "gwi".to_string() } else { String::new() };
+            return true;
+        }
+        if self.vim_pending == "gwi" {
+            self.vim_pending.clear();
+            if n == "p" {
+                self.vim_reflow_paragraph();
+            } else {
+                self.say("Unsupported gw motion");
+            }
+            return true;
+        }
+        if n == "z" {
+            self.vim_pending = "z".to_string();
+            return true;
         }
 
         // 4. Direct bindings.
@@ -1277,6 +1835,10 @@ impl Editor {
             }
             "L" | "S-l" => {
                 self.eol();
+                return true;
+            }
+            "M" => {
+                self.vim_move_to_screen_middle();
                 return true;
             }
             _ => {}
@@ -1378,6 +1940,11 @@ impl Editor {
                 self.buf_mut().cursor=p;
                 return true;
             }
+            "W" => {
+                let position = self.vim_word_forward_big(self.buf().cursor, count);
+                self.buf_mut().cursor = position;
+                return true;
+            }
             "b" => {
                 let p=self.vim_word_backward_pos(self.buf().cursor,count);
                 if p == self.buf().cursor {
@@ -1386,12 +1953,22 @@ impl Editor {
                 self.buf_mut().cursor=p;
                 return true;
             }
+            "B" => {
+                let position = self.vim_word_backward_big(self.buf().cursor, count);
+                self.buf_mut().cursor = position;
+                return true;
+            }
             "e" => {
                 for _ in 0..count { self.vim_forward_end_word(); }
                 return true;
             }
+            "E" => {
+                let position = self.vim_word_end_forward(self.buf().cursor, count, true);
+                self.buf_mut().cursor = position;
+                return true;
+            }
             "C-f" => {
-                self.scroll_down();
+                self.vim_scroll_half_page(true);
                 return true;
             }
             "0" | "<home>" => {
@@ -1400,6 +1977,14 @@ impl Editor {
             }
             "^" => {
                 self.back_to_indentation();
+                return true;
+            }
+            "{" => {
+                self.backward_paragraph();
+                return true;
+            }
+            "}" => {
+                self.forward_paragraph();
                 return true;
             }
             "$" | "<end>" => {
@@ -1412,6 +1997,10 @@ impl Editor {
                     self.buf_mut().cursor=Pos::new(line,0);
                 } else { self.eob(); }
                 self.vim_count=0;
+                return true;
+            }
+            "M" => {
+                self.vim_move_to_screen_middle();
                 return true;
             }
             "RET" => {
@@ -1462,6 +2051,10 @@ impl Editor {
             }
             "u" => {
                 self.undo_cmd();
+                return true;
+            }
+            "U" => {
+                self.vim_restore_line();
                 return true;
             }
             "C-r" => {
@@ -2035,6 +2628,18 @@ impl Editor {
         } else {
             if start <= end {(start,end)} else {(end,start)}
         };
+        let text = b.text_in(a, z);
+        if matches!(op, '~' | 'u' | 'U') {
+            let replacement = transform_case(&text, op);
+            let buffer = self.buf_mut();
+            buffer.begin_undo_group();
+            buffer.delete(a, z);
+            buffer.insert(a, &replacement);
+            buffer.cursor = a;
+            buffer.mark_active = false;
+            buffer.end_undo_group();
+            return;
+        }
         let (delete_start, delete_end, cursor_after_delete) = if op == 'd' && linewise {
             let lo = start.line.min(end.line);
             let hi = start.line.max(end.line);
@@ -2046,7 +2651,6 @@ impl Editor {
         } else {
             (a, z, a)
         };
-        let text = b.text_in(a,z);
         if let Some(reg) = self.vim_register.take() {
             if matches!(reg, '+' | '*') { crate::clipboard::set_clipboard(&text); }
             self.vim_registers.insert(reg, text.clone());
@@ -2555,4 +3159,58 @@ impl Editor {
             let _ = sender.send(DirectorySearchEvent::Finished(result));
         });
     }
+}
+
+fn transform_case(text: &str, operation: char) -> String {
+    text.chars()
+        .flat_map(|character| match operation {
+            'u' => character.to_lowercase().collect::<Vec<_>>(),
+            'U' => character.to_uppercase().collect::<Vec<_>>(),
+            _ if character.is_uppercase() => character.to_lowercase().collect(),
+            _ => character.to_uppercase().collect(),
+        })
+        .collect()
+}
+
+fn find_identifier(line: &[char], identifier: &[char]) -> Option<usize> {
+    if identifier.is_empty() || identifier.len() > line.len() {
+        return None;
+    }
+    line.windows(identifier.len()).enumerate().find_map(|(column, slice)| {
+        let before_is_word = column > 0 && crate::buffer::is_word(line[column - 1]);
+        let after = column + identifier.len();
+        let after_is_word = after < line.len() && crate::buffer::is_word(line[after]);
+        (slice == identifier && !before_is_word && !after_is_word).then_some(column)
+    })
+}
+
+fn is_declaration_line(line: &[char], column: usize, length: usize) -> bool {
+    let prefix = line[..column].iter().collect::<String>();
+    let suffix = line[column + length..].iter().collect::<String>();
+    let declaration_keywords = [
+        "let", "var", "const", "fn", "func", "function", "def", "class", "struct",
+        "enum", "type", "trait", "interface", "static", "val", "export",
+    ];
+    if prefix
+        .split(|character: char| !character.is_alphanumeric() && character != '_')
+        .any(|token| declaration_keywords.contains(&token))
+    {
+        return true;
+    }
+
+    let previous = prefix
+        .trim_end_matches(['*', '&'])
+        .split_whitespace()
+        .last()
+        .unwrap_or("");
+    let control_keywords = [
+        "if", "else", "return", "while", "for", "switch", "case", "throw", "new",
+        "yield", "await", "match", "in",
+    ];
+    !previous.is_empty()
+        && !control_keywords.contains(&previous)
+        && (suffix.trim_start().starts_with('(')
+            || suffix.trim_start().starts_with('=')
+            || suffix.trim_start().starts_with(';')
+            || suffix.trim_start().starts_with(':'))
 }

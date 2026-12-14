@@ -2,6 +2,7 @@
 use crate::syntax::Highlighter;
 use ratatui::style::Style;
 use ropey::Rope;
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -70,6 +71,12 @@ struct Edit {
     before: Pos,
 }
 
+struct LineUndo {
+    group: u64,
+    before: String,
+    after: String,
+}
+
 pub struct Buffer {
     pub name: String,
     pub path: Option<PathBuf>,
@@ -108,6 +115,7 @@ pub struct Buffer {
     grouping: bool,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
+    line_undo: HashMap<usize, LineUndo>,
     saved_len: Option<usize>,
     pub image_data: Option<DynamicImage>,
     pub image_zoom: f32,
@@ -182,6 +190,7 @@ impl Buffer {
             grouping: false,
             undo: Vec::new(),
             redo: Vec::new(),
+            line_undo: HashMap::new(),
             saved_len: Some(0),
             image_data: None,
             image_zoom: 1.0,
@@ -221,6 +230,7 @@ impl Buffer {
 
         self.undo.clear();
         self.redo.clear();
+        self.line_undo.clear();
         self.saved_len = Some(0);
         self.modified = false;
         self.version += 1;
@@ -597,6 +607,9 @@ impl Buffer {
             return start;
         }
 
+        let line_undo = (start.line == end.line && !removed.contains('\n') && !text.contains('\n'))
+            .then(|| (start.line, self.line_text(start.line).unwrap_or_default()));
+        let edit_group = if self.grouping { self.group } else { self.group.saturating_add(1) };
         let before = self.cursor;
         let end_pos = self.raw_replace(start, end, text);
 
@@ -606,6 +619,20 @@ impl Buffer {
 
         if !self.grouping {
             self.group += 1;
+        }
+
+        if let Some((line, before_line)) = line_undo {
+            let before = self.line_undo.get(&line)
+                .filter(|undo| undo.group == edit_group)
+                .map(|undo| undo.before.clone())
+                .unwrap_or(before_line);
+            self.line_undo.insert(line, LineUndo {
+                group: edit_group,
+                before,
+                after: self.line_text(line).unwrap_or_default(),
+            });
+        } else {
+            self.line_undo.clear();
         }
 
         self.undo.push(Edit {
@@ -619,6 +646,18 @@ impl Buffer {
         self.redo.clear();
 
         end_pos
+    }
+
+    pub fn restore_line(&mut self, line: usize) -> bool {
+        let Some(undo) = self.line_undo.get(&line) else { return false };
+        if undo.after != self.line_text(line).unwrap_or_default() || undo.before == undo.after {
+            return false;
+        }
+        let before = undo.before.clone();
+        let end = Pos::new(line, self.line_len(line));
+        self.replace(Pos::new(line, 0), end, &before);
+        self.line_undo.remove(&line);
+        true
     }
 
     /// Group a sequence of primitive edits into one undo step.

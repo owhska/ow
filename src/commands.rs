@@ -958,10 +958,15 @@ impl Editor {
         t.push_str("VIM — NORMAL MODE\n");
         t.push_str("  h / j / k / l       left / down / up / right\n");
         t.push_str("  w / b / e           next word / previous word / word end\n");
+        t.push_str("  W / E / B / ge / gE big-word and backward word-end motions\n");
+        t.push_str("  gj / gk             move by wrapped screen line\n");
+        t.push_str("  gd / gD             jump to matching declaration in current file\n");
+        t.push_str("  g_ / { / }          last nonblank / previous or next paragraph\n");
         t.push_str("  {count}{motion}     repeat a motion (3j, 2w, 5G)\n");
         t.push_str("  0 / ^ / $           line start / first nonblank / line end\n");
         t.push_str("  gg / G              buffer start / buffer end\n");
-        t.push_str("  C-f / C-b           page down / page up\n");
+        t.push_str("  M / zz / zt / zb    cursor to middle / center, top, or bottom of screen\n");
+        t.push_str("  C-f / C-b           scroll forward / backward by half a page\n");
         t.push_str("  i / I               insert at cursor / first nonblank\n");
         t.push_str("  a / A               append after cursor / end of line\n");
         t.push_str("  o / O               open line below / above\n");
@@ -974,6 +979,9 @@ impl Editor {
         t.push_str("  x / D / Y           delete char / to line end / yank line\n");
         t.push_str("  p / P               paste after / before cursor\n");
         t.push_str("  r{char} / R / ~     replace char / replace mode / toggle case\n");
+        t.push_str("  gJ / gwip           join without space / reflow paragraph\n");
+        t.push_str("  g~ / gu / gU{motion} toggle / lowercase / uppercase through motion\n");
+        t.push_str("  U                   restore current line to its previous changed state\n");
         t.push_str("  f/F/t/T{char}       find forward/backward / till char; ; and , repeat\n");
         t.push_str("  m{a-z}, '{a-z}, `{a-z} set/jump to line/jump to exact mark\n");
         t.push_str("  %                   jump to matching (), [] or {} delimiter\n");
@@ -1003,6 +1011,8 @@ impl Editor {
         t.push_str("  d / x               delete selection\n");
         t.push_str("  c                   change selection and enter Insert\n");
         t.push_str("  y                   yank selection\n");
+        t.push_str("  o / O               move active end / corner of selection\n");
+        t.push_str("  u / U / ~           lowercase / uppercase / toggle selection case\n");
         t.push_str("  J / K               move selected lines down / up\n");
         t.push_str("  < / >               unindent / indent selection, keep it selected\n");
         t.push_str("  C-v                 enter Visual Block; d/x delete rectangle, y yank rectangle, c change\n");

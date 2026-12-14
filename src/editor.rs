@@ -730,6 +730,7 @@ pub struct Editor {
     pub project_tree_focused: bool,
     pub vim_mode: VimMode,
     vim_goal_col: Option<usize>,
+    vim_display_goal_col: Option<usize>,
     pub last_click: Option<(Instant, usize, usize)>,
     pub vim_pending: String,
     pub vim_op: Option<char>,
@@ -868,6 +869,7 @@ impl Editor {
             project_tree_focused: false,
             vim_mode: VimMode::Normal,
             vim_goal_col: None,
+            vim_display_goal_col: None,
             last_click: None,
             vim_pending: String::new(),
             vim_op: None,
@@ -4339,7 +4341,13 @@ impl Editor {
     /// meanings to the same key in Normal mode.
     fn handle_vim_page_key(&mut self, name: &str) -> bool {
         match name {
-            "C-b" | "C-u" => {
+            "C-b" => {
+                self.vim_goal_col = None;
+                self.vim_display_goal_col = None;
+                self.vim_scroll_half_page(false);
+                true
+            }
+            "C-u" => {
                 self.vim_goal_col = None;
                 self.scroll_up();
                 true
