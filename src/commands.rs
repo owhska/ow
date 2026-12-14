@@ -652,10 +652,23 @@ impl Editor {
         let Some(items) = result.as_array().or_else(|| result.get("items").and_then(serde_json::Value::as_array)) else {
             return;
         };
+        let prefix = self.completion.prefix.as_str();
+        let case_insensitive = self.buf().hl.name.eq_ignore_ascii_case("SQL");
         let mut remote = Vec::new();
         let mut edits = HashMap::new();
         for item in items {
             let Some(label) = item.get("label").and_then(serde_json::Value::as_str) else { continue };
+            let filter_text = item.get("filterText")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(label);
+            let matches_prefix = if case_insensitive {
+                filter_text.to_ascii_lowercase().starts_with(&prefix.to_ascii_lowercase())
+            } else {
+                filter_text.starts_with(prefix)
+            };
+            if !matches_prefix {
+                continue;
+            }
             if label.is_empty() || edits.contains_key(label) {
                 continue;
             }
@@ -2623,6 +2636,7 @@ mod lsp_hover_tests {
         editor.buf_mut().set_text("pri");
         editor.buf_mut().cursor = Pos::new(0, 3);
         editor.completion.range = Some((Pos::new(0, 0), Pos::new(0, 3)));
+        editor.completion.prefix = "pri".to_string();
         editor.completion.items = vec!["private_local".to_string()];
         editor.lsp_completion_requests.insert(
             7,
@@ -2655,6 +2669,27 @@ mod lsp_hover_tests {
         assert_eq!(editor.buf().text(), "print");
         editor.cycle_completion(true);
         assert_eq!(editor.buf().text(), "printf");
+    }
+
+    #[test]
+    fn lsp_completion_filters_results_by_the_typed_prefix() {
+        let mut editor = Editor::new();
+        editor.completion.prefix = "conso".to_string();
+        editor.completion.items = vec!["consoleLocal".to_string()];
+
+        editor.lsp_add_completion_items(serde_json::json!({
+            "items":[
+                {"label":"AbortController"},
+                {"label":"console"},
+                {"label":"console.log"}
+            ]
+        }));
+
+        assert_eq!(
+            editor.completion.items,
+            ["console", "console.log", "consoleLocal"]
+        );
+        assert_eq!(editor.completion.lsp_items.len(), 2);
     }
 
     #[test]
