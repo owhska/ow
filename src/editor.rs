@@ -5607,6 +5607,7 @@ impl Editor {
                     self.switch_to(i);
                 }
             }
+            LineMeta::LspCode { .. } => {}
             LineMeta::None => {}
         }
     }

@@ -32,6 +32,10 @@ pub enum LineMeta {
         match_start: usize,
         match_end: usize,
     },
+    LspCode {
+        language: String,
+        start: usize,
+    },
     Path(PathBuf),
     Buf(String),
 }

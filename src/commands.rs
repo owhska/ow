@@ -274,7 +274,7 @@ impl Editor {
         redraw
     }
 
-    fn lsp_handle_response(&mut self, kind: LspRequestKind, _source: &Path, result: serde_json::Value) {
+    fn lsp_handle_response(&mut self, kind: LspRequestKind, source: &Path, result: serde_json::Value) {
         if result.get("error").is_some_and(|error| !error.is_null()) {
             self.say(format!("LSP request failed: {}", result["error"]));
             return;
@@ -308,7 +308,11 @@ impl Editor {
                 if contents.trim().is_empty() {
                     self.say("LSP: no documentation available");
                 } else {
-                    self.open_special("*LSP Hover*", BufKind::Help, &contents, Vec::new(), false);
+                    let meta = hover_code_meta(&contents, source);
+                    self.open_special("*LSP Hover*", BufKind::Help, &contents, meta, false);
+                    if let Some(highlighter) = Highlighter::by_name("Markdown") {
+                        self.buf_mut().hl = highlighter;
+                    }
                 }
             }
             LspRequestKind::Signature => {
@@ -1994,4 +1998,89 @@ fn hover_contents(value: &serde_json::Value) -> String {
     }
 }
 
+fn hover_code_meta(contents: &str, source: &Path) -> Vec<LineMeta> {
+    let lines: Vec<&str> = contents.split('\n').collect();
+    let fallback_language = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_string();
+    let mut meta = vec![LineMeta::None; lines.len()];
+    let mut fence: Option<(char, usize, String, usize)> = None;
+
+    for (line_index, line) in lines.iter().enumerate() {
+        if let Some((marker, fence_len, language, start)) = fence.as_ref() {
+            if is_closing_code_fence(line, *marker, *fence_len) {
+                fence = None;
+            } else {
+                meta[line_index] = LineMeta::LspCode {
+                    language: language.clone(),
+                    start: *start,
+                };
+            }
+        } else if let Some((marker, fence_len, language)) = parse_code_fence(line) {
+            let language = if language.is_empty() {
+                fallback_language.clone()
+            } else {
+                language
+            };
+            fence = Some((marker, fence_len, language, line_index + 1));
+        }
+    }
+
+    meta
+}
+
+fn parse_code_fence(line: &str) -> Option<(char, usize, String)> {
+    let line = line.trim_start();
+    let marker = line.chars().next()?;
+    if marker != '`' && marker != '~' {
+        return None;
+    }
+    let fence_len = line.chars().take_while(|character| *character == marker).count();
+    if fence_len < 3 {
+        return None;
+    }
+    let language = line[fence_len..]
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    Some((marker, fence_len, language))
+}
+
+fn is_closing_code_fence(line: &str, marker: char, fence_len: usize) -> bool {
+    let line = line.trim_start();
+    let count = line.chars().take_while(|character| *character == marker).count();
+    count >= fence_len && line[count..].trim().is_empty()
+}
+
+#[cfg(test)]
+mod lsp_hover_tests {
+    use super::*;
+
+    #[test]
+    fn hover_buffer_uses_markdown_syntax_highlighting() {
+        let mut editor = Editor::new();
+        editor.lsp_handle_response(
+            LspRequestKind::Hover,
+            &PathBuf::from("src/main.ts"),
+            serde_json::json!({
+                "result": {
+                    "contents": {
+                        "kind": "markdown",
+                        "value": "# API docs\n\n```typescript\nconst message: string = \"hello\";\n```"
+                    }
+                }
+            }),
+        );
+
+        assert_eq!(editor.buf().name, "*LSP Hover*");
+        assert_eq!(editor.buf().hl.name, "Markdown");
+        assert!(matches!(
+            editor.buf().meta.get(3),
+            Some(LineMeta::LspCode { language, start: 3 }) if language == "typescript"
+        ));
+    }
+}
 

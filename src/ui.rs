@@ -220,6 +220,60 @@ fn apply_grep_syntax(
     }
 }
 
+fn apply_hover_code_syntax(
+    buffer: &Buffer,
+    line_index: usize,
+    styles: &mut [Style],
+    cached_blocks: &mut HashMap<usize, Vec<Arc<[Style]>>>,
+) {
+    let Some(LineMeta::LspCode { language, start }) = buffer.meta.get(line_index) else {
+        return;
+    };
+    let start = *start;
+    let language = language.clone();
+    let block_styles = cached_blocks.entry(start).or_insert_with(|| {
+        let mut lines = Vec::new();
+        let mut index = start;
+        while let Some(LineMeta::LspCode {
+            language: block_language,
+            start: block_start,
+        }) = buffer.meta.get(index)
+        {
+            if *block_start != start || block_language != &language {
+                break;
+            }
+            lines.push(buffer.line_text(index).unwrap_or_default());
+            index += 1;
+        }
+
+        let lowercase = language.to_ascii_lowercase();
+        let extension = match lowercase.as_str() {
+            "typescript" => "ts",
+            "typescriptreact" => "tsx",
+            "javascript" => "js",
+            "javascriptreact" => "jsx",
+            "python" => "py",
+            "rust" => "rs",
+            "bash" | "shellscript" => "sh",
+            other => other,
+        };
+        let path = format!("hover.{extension}");
+        let mut highlighter = Highlighter::detect(Some(Path::new(&path)), "");
+        (0..lines.len())
+            .filter_map(|line| highlighter.line_styles(&lines, line))
+            .collect()
+    });
+
+    if let Some(code_styles) = line_index
+        .checked_sub(start)
+        .and_then(|offset| block_styles.get(offset))
+    {
+        for (style, syntax_style) in styles.iter_mut().zip(code_styles.iter()) {
+            *style = style.patch(*syntax_style);
+        }
+    }
+}
+
 fn apply_sql_result_styles(
     line: &str,
     line_index: usize,
@@ -533,6 +587,7 @@ fn render_window(
     let (tab_width, kind) = (buffer.tab_width, buffer.kind);
 
     let mut grep_highlighters = HashMap::new();
+    let mut hover_code_blocks = HashMap::new();
     let mut visual_row = 0;
     for line_index in top..line_count {
         if visual_row >= text_height {
@@ -542,6 +597,18 @@ fn render_window(
         let line = buffer.line_text(line_index).unwrap_or_default();
         let styles = match kind {
             BufKind::File | BufKind::GitDiff => buffer.line_styles(line_index),
+            BufKind::Help if buffer.hl.name == "Markdown" => {
+                let mut styles = buffer.line_styles(line_index).map(|styles| styles.to_vec());
+                if let Some(styles) = styles.as_mut() {
+                    apply_hover_code_syntax(
+                        buffer,
+                        line_index,
+                        styles,
+                        &mut hover_code_blocks,
+                    );
+                }
+                styles.map(Arc::from)
+            }
             BufKind::List
                 if buffer
                     .syntax_start_line
@@ -1922,6 +1989,30 @@ mod tests {
 
         assert_ne!(styles[snippet_start].fg, Some(c(INFO)));
         assert_eq!(styles[snippet_start + 3].bg, Some(search_bg()));
+    }
+
+    #[test]
+    fn lsp_hover_code_blocks_use_their_language_syntax() {
+        let line = "const message: string = \"hello\";";
+        let mut buffer = crate::buffer::Buffer::new("*LSP Hover*");
+        buffer.kind = BufKind::Help;
+        buffer.set_special(
+            &format!("```typescript\n{line}\n```"),
+            vec![
+                LineMeta::None,
+                LineMeta::LspCode {
+                    language: "typescript".into(),
+                    start: 1,
+                },
+                LineMeta::None,
+            ],
+        );
+        buffer.hl = Highlighter::by_name("Markdown").unwrap();
+
+        let mut styles = vec![Style::default(); line.chars().count()];
+        apply_hover_code_syntax(&buffer, 1, &mut styles, &mut HashMap::new());
+
+        assert!(styles.iter().any(|style| style.fg.is_some()));
     }
 
     #[test]
