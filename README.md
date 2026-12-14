@@ -384,6 +384,8 @@ Highlighting is incremental and restarts near the viewport in huge files.
 - `OW_THEME=dark|light|<syntect theme name>` overrides the saved theme.
 - Add language support through `src/langs.rs`.
 
+Run `M-x toggle-line-numbers` to show or hide line numbers. The choice is saved in `~/.config/ow/line-numbers` (or `$XDG_CONFIG_HOME/ow/line-numbers`).
+
 ## Automatic formatting
 
 Automatic formatting is disabled by default. Run `M-x toggle-format-on-save` to enable or disable it; the choice is saved in `~/.config/ow/format-on-save` (or `$XDG_CONFIG_HOME/ow/format-on-save`). When enabled, OW reads `~/.config/ow/formater` (or `$XDG_CONFIG_HOME/ow/formater`). Add one filetype and formatter list per line:

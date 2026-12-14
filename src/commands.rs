@@ -1370,11 +1370,7 @@ pub static COMMANDS: &[(&str, Cmd)] = &[
     ("http-stop", |e| e.http_stop_cmd()),
     ("http-set-token", |e| e.http_set_token_cmd()),
     ("toggle-format-on-save", |e| e.toggle_format_on_save()),
-    ("toggle-line-numbers", |e| {
-        e.line_numbers = !e.line_numbers;
-        let s = if e.line_numbers { "on" } else { "off" };
-        e.say(format!("Line numbers {s}"));
-    }),
+    ("toggle-line-numbers", |e| e.toggle_line_numbers_cmd()),
     ("auto-indent-mode", |e| {
         e.auto_indent = !e.auto_indent;
         let s = if e.auto_indent { "on" } else { "off" };

@@ -819,6 +819,10 @@ impl Editor {
         let ai_config = crate::ai::load_config();
         #[cfg(test)]
         let ai_config = Ok(crate::ai::AiConfig::default());
+        #[cfg(not(test))]
+        let line_numbers = line_numbers_enabled().unwrap_or(false);
+        #[cfg(test)]
+        let line_numbers = false;
         let mut keymap = HashMap::new();
         let mut prefixes = HashSet::new();
         for (k, c) in BINDINGS {
@@ -895,7 +899,7 @@ impl Editor {
             disk_stamp: Instant::now(),
             keymap,
             prefixes,
-            line_numbers: false,
+            line_numbers,
             wrap: false,
             auto_indent: true,
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
@@ -952,6 +956,18 @@ impl Editor {
     }
     pub fn say(&mut self, s: impl Into<String>) {
         self.msg = s.into();
+    }
+
+    pub(crate) fn toggle_line_numbers_cmd(&mut self) {
+        let new_value = !self.line_numbers;
+        match set_line_numbers_enabled(new_value) {
+            Ok(()) => {
+                self.line_numbers = new_value;
+                let s = if new_value { "on" } else { "off" };
+                self.say(format!("Line numbers {s}"));
+            }
+            Err(error) => self.say(format!("Could not update line numbers: {error}")),
+        }
     }
 
     pub(crate) fn ai_select_provider_cmd(&mut self) {
@@ -5336,6 +5352,30 @@ impl Editor {
         }
     }
 
+}
+
+pub(crate) fn line_numbers_enabled() -> Result<bool, String> {
+    let path = ow_config_dir().join("line-numbers");
+    match std::fs::read_to_string(&path) {
+        Ok(value) => match value.trim() {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            _ => Err(format!("{} must contain `true` or `false`", path.display())),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("could not read {}: {error}", path.display())),
+    }
+}
+
+pub(crate) fn set_line_numbers_enabled(enabled: bool) -> Result<(), String> {
+    let path = ow_config_dir().join("line-numbers");
+    let parent = path
+        .parent()
+        .ok_or_else(|| "invalid line-numbers config path".to_string())?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    std::fs::write(&path, enabled.to_string())
+        .map_err(|error| format!("could not save {}: {error}", path.display()))
 }
 
 pub(crate) fn ow_config_dir() -> PathBuf {
