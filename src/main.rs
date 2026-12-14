@@ -41,7 +41,9 @@ AI:      M-x ai-select-provider/model, M-x ai-set-api-key,
 SQL:     M-x sql-command selects a local MCP database; M-x sql-refresh-schema reloads tables;
          M-RET or C-c C-r runs statement under cursor / selection; M-x sql-stop cancels it.
 Project: C-x p f find file in project, C-x p g grep project, M-g n/p next/prev match.
-LSP:     M-x lsp toggle, M-x lsp-servers install/update, gd definition, K hover, gK signature.
+LSP:     M-x lsp toggle (saved in ~/.config/ow/lsp), M-x lsp-servers install/update;
+         SPC v ww workspace symbols, SPC v ca code action, SPC v rr references, SPC v rn rename;
+         ]d / d[ next/previous diagnostic; gd definition, K hover, gK signature.
 Theme:   M-x set-theme; persists in ~/.config/ow/theme. OW_THEME=light|dark|<theme> overrides it.
 Format:  M-x toggle-format-on-save; config in ~/.config/ow/formater.";
 

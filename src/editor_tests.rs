@@ -1442,6 +1442,37 @@ fn lsp_diagnostic_float_leader_binding_shows_current_line() {
 }
 
 #[test]
+fn configured_lsp_leader_mappings_reach_their_handlers() {
+    let mut e = Editor::new();
+
+    keys(&mut e, "SPC v ww");
+    assert!(e.msg.contains("LSP is not active"));
+    keys(&mut e, "SPC v ca");
+    assert!(e.msg.contains("LSP is not active"));
+    keys(&mut e, "SPC v rr");
+    assert!(e.msg.contains("LSP is not active"));
+    keys(&mut e, "SPC v rn");
+    assert!(e.msg.contains("LSP is not active"));
+}
+
+#[test]
+fn diagnostic_navigation_supports_bracket_and_d_bracket_mappings() {
+    let mut e = Editor::new();
+    let path = PathBuf::from("src/main.rs");
+    e.buf_mut().path = Some(path.clone());
+    e.buf_mut().set_text("first\nsecond\nthird");
+    e.lsp_diagnostics.insert(path, vec![
+        serde_json::json!({"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}}}),
+        serde_json::json!({"range":{"start":{"line":2,"character":0},"end":{"line":2,"character":1}}}),
+    ]);
+
+    keys(&mut e, "] d");
+    assert_eq!(e.buf().cursor.line, 2);
+    keys(&mut e, "d [");
+    assert_eq!(e.buf().cursor.line, 0);
+}
+
+#[test]
 fn lsp_manager_and_normal_mode_requests_are_available_without_server() {
     let mut e = Editor::new();
     keys(&mut e, "M-x");

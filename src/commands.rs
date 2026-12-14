@@ -9,6 +9,42 @@ impl Editor {
         self.start_prompt(Prompt::new("LSP servers: ", PKind::LspServer, Some(choices)));
     }
 
+    fn lsp_show_workspace_symbols(&mut self, result: serde_json::Value) {
+        let Some(symbols) = result.as_array() else {
+            self.say("LSP returned an invalid workspace-symbol result");
+            return;
+        };
+        let mut lines = Vec::new();
+        let mut meta = Vec::new();
+        for symbol in symbols {
+            let Some(name) = symbol.get("name").and_then(serde_json::Value::as_str) else { continue };
+            let location = symbol.get("location").unwrap_or(symbol);
+            let uri = location.get("uri").or_else(|| symbol.get("locationUri"))
+                .and_then(serde_json::Value::as_str);
+            let Some(uri) = uri else { continue };
+            let range = location.get("range");
+            let line = range.and_then(|range| range.pointer("/start/line"))
+                .and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let character = range.and_then(|range| range.pointer("/start/character"))
+                .and_then(serde_json::Value::as_u64).unwrap_or(0) as usize;
+            let Ok(path) = local_file_path(uri) else { continue };
+            let detail = symbol.get("containerName").and_then(serde_json::Value::as_str)
+                .map(|container| format!(" ({container})")).unwrap_or_default();
+            lines.push(format!("{name}{detail} — {}:{}", path.display(), line + 1));
+            meta.push(LineMeta::Grep {
+                path: path.to_string_lossy().into_owned(),
+                line: line as usize + 1,
+                match_start: character,
+                match_end: character,
+            });
+        }
+        if lines.is_empty() {
+            self.say("LSP: no workspace symbols found");
+        } else {
+            self.open_special("*LSP Workspace Symbols*", BufKind::Grep, &lines.join("\n"), meta, false);
+        }
+    }
+
     fn lsp_server_selected(&mut self, choice: &str) {
         let id = choice.split_whitespace().next().unwrap_or_default();
         if !crate::lsp::SERVERS.iter().any(|server| server.id == id) {
@@ -42,9 +78,14 @@ impl Editor {
     }
 
     fn lsp_toggle(&mut self) {
-        if self.lsp_session.is_some() {
+        if self.lsp_enabled || self.lsp_session.is_some() {
+            self.lsp_enabled = false;
+            let preference_error = crate::lsp::set_enabled_preference(false).err();
             self.lsp_stop_session();
-            self.say("LSP disabled");
+            self.say(preference_error.map_or_else(
+                || "LSP disabled".to_string(),
+                |error| format!("LSP disabled, but could not save preference: {error}"),
+            ));
             return;
         }
         let Some(server) = self.buf().path.as_deref().and_then(crate::lsp::server_for_path) else {
@@ -67,8 +108,11 @@ impl Editor {
         self.lsp_ready = false;
         self.lsp_open_documents.clear();
         self.lsp_requests.clear();
+        self.lsp_completion_requests.clear();
+        self.lsp_completion_requested = None;
         self.lsp_diagnostics.clear();
         self.lsp_float = None;
+        self.completion.clear();
     }
 
     fn lsp_activate_server(&mut self, server_id: &str) {
@@ -91,7 +135,33 @@ impl Editor {
         let root = self.lsp_workspace_root(&path);
         self.lsp_stop_session();
         self.lsp_session = Some(crate::lsp::Session::start(server, program, root.clone()));
-        self.say(format!("Starting {} for {}", server.label, root.display()));
+        let preference_error = if self.lsp_enabled {
+            None
+        } else {
+            match crate::lsp::set_enabled_preference(true) {
+                Ok(()) => {
+                    self.lsp_enabled = true;
+                    None
+                }
+                Err(error) => Some(error),
+            }
+        };
+        self.say(preference_error.map_or_else(
+            || format!("Starting {} for {}", server.label, root.display()),
+            |error| format!("Starting {} for {}; could not save LSP preference: {error}", server.label, root.display()),
+        ));
+    }
+
+    pub(crate) fn lsp_ensure_for_current_buffer(&mut self) {
+        if !self.lsp_enabled || self.buf().kind != BufKind::File {
+            return;
+        }
+        let Some(path) = self.buf().path.clone() else { return };
+        let Some(server) = crate::lsp::server_for_path(&path) else { return };
+        if self.lsp_session.as_ref().is_some_and(|session| session.server_id == server.id) {
+            return;
+        }
+        self.lsp_activate_server(server.id);
     }
 
     fn lsp_workspace_root(&self, path: &Path) -> PathBuf {
@@ -132,10 +202,13 @@ impl Editor {
         let line = self.buf().cursor.line;
         let text = self.buf().line_text(line).unwrap_or_default();
         let character = text.chars().take(self.buf().cursor.col).map(char::len_utf16).sum::<usize>();
-        let params = serde_json::json!({
+        let mut params = serde_json::json!({
             "textDocument":{"uri":uri},
             "position":{"line":line,"character":character}
         });
+        if matches!(kind, LspRequestKind::References) {
+            params["context"] = serde_json::json!({"includeDeclaration":true});
+        }
         let Some(session) = self.lsp_session.as_mut() else { return };
         match session.request(method, params) {
             Ok(id) => {
@@ -160,6 +233,217 @@ impl Editor {
 
     pub(crate) fn lsp_signature_help(&mut self) {
         self.lsp_send_cursor_request(LspRequestKind::Signature, "textDocument/signatureHelp");
+    }
+
+    fn lsp_request_completion(&mut self) {
+        if !self.lsp_ready || self.completion.range.is_none() {
+            return;
+        }
+        let Some(path) = self.buf().path.clone() else { return };
+        let cursor = self.buf().cursor;
+        let version = self.buf().version;
+        let request_key = (path.clone(), version, cursor);
+        if self.lsp_completion_requested.as_ref() == Some(&request_key) {
+            return;
+        }
+        self.sync_lsp_document();
+        if self.lsp_session.as_ref().and_then(|session|
+            crate::lsp::server_for_path_with_id(&path, &session.server_id)
+        ).is_none() {
+            return;
+        }
+        let Ok(uri) = crate::lsp::file_uri(&path) else { return };
+        let Some(line) = self.buf().line_text(cursor.line) else { return };
+        let character = line.chars().take(cursor.col).map(char::len_utf16).sum::<usize>();
+        let Some(session) = self.lsp_session.as_mut() else { return };
+        match session.request("textDocument/completion", serde_json::json!({
+            "textDocument":{"uri":uri},
+            "position":{"line":cursor.line,"character":character},
+            "context":{"triggerKind":1}
+        })) {
+            Ok(id) => {
+                self.lsp_requests.insert(id, (LspRequestKind::Completion, path.clone()));
+                self.lsp_completion_requests.insert(id, (path.clone(), self.cur, cursor, version));
+                self.lsp_completion_requested = Some(request_key);
+            }
+            Err(error) => self.say(error),
+        }
+    }
+
+    pub(crate) fn lsp_rename(&mut self) {
+        if !self.lsp_ready {
+            self.say("LSP is not active; use M-x lsp to enable it");
+            return;
+        }
+        let Some(path) = self.buf().path.clone() else {
+            self.say("LSP requires a file-backed buffer");
+            return;
+        };
+        if self.lsp_session.as_ref().and_then(|session|
+            crate::lsp::server_for_path_with_id(&path, &session.server_id)
+        ).is_none() {
+            self.say("No active language server supports this file");
+            return;
+        }
+        let cursor = self.buf().cursor;
+        let Some(line) = self.buf().line_text(cursor.line) else { return };
+        let character = line.chars().take(cursor.col).map(char::len_utf16).sum();
+        self.start_prompt(Prompt::new(
+            "Rename symbol to: ",
+            PKind::LspRename { path, line: cursor.line, character },
+            None,
+        ));
+    }
+
+    fn lsp_request_rename(&mut self, path: PathBuf, line: usize, character: usize, new_name: String) {
+        if new_name.trim().is_empty() {
+            self.say("Rename requires a non-empty name");
+            return;
+        }
+        if self.buf().path.as_ref() != Some(&path) {
+            self.say("The current file changed before the rename was submitted");
+            return;
+        }
+        self.sync_lsp_document();
+        if self.lsp_session.as_ref().and_then(|session|
+            crate::lsp::server_for_path_with_id(&path, &session.server_id)
+        ).is_none() {
+            self.say("No active language server supports this file");
+            return;
+        }
+        let Ok(uri) = crate::lsp::file_uri(&path) else {
+            self.say("Could not encode the current file path for LSP");
+            return;
+        };
+        let Some(session) = self.lsp_session.as_mut() else { return };
+        match session.request("textDocument/rename", serde_json::json!({
+            "textDocument":{"uri":uri},
+            "position":{"line":line,"character":character},
+            "newName":new_name
+        })) {
+            Ok(id) => {
+                self.lsp_requests.insert(id, (LspRequestKind::Rename, path));
+                self.say("LSP: renaming symbol...");
+            }
+            Err(error) => self.say(error),
+        }
+    }
+
+    pub(crate) fn lsp_references(&mut self) {
+        self.lsp_send_cursor_request(LspRequestKind::References, "textDocument/references");
+    }
+
+    pub(crate) fn lsp_workspace_symbols(&mut self) {
+        if !self.lsp_ready {
+            self.say("LSP is not active; use M-x lsp to enable it");
+            return;
+        }
+        self.start_prompt(Prompt::new("Workspace symbol: ", PKind::LspWorkspaceSymbols, None));
+    }
+
+    fn lsp_request_workspace_symbols(&mut self, query: String) {
+        let Some(session) = self.lsp_session.as_mut() else {
+            self.say("LSP session stopped before the symbol search");
+            return;
+        };
+        match session.request("workspace/symbol", serde_json::json!({"query":query})) {
+            Ok(id) => {
+                self.lsp_requests.insert(id, (LspRequestKind::WorkspaceSymbols, PathBuf::new()));
+                self.say("LSP: searching workspace symbols...");
+            }
+            Err(error) => self.say(error),
+        }
+    }
+
+    pub(crate) fn lsp_diagnostic_jump(&mut self, forward: bool) {
+        let Some(path) = self.buf().path.as_ref() else {
+            self.say("LSP diagnostics require a file-backed buffer");
+            return;
+        };
+        let Some(diagnostics) = self.lsp_diagnostics.get(path) else {
+            self.say("No diagnostics in the current file");
+            return;
+        };
+        let mut positions = diagnostics.iter().filter_map(|diagnostic| {
+            let line = diagnostic.pointer("/range/start/line")?.as_u64()? as usize;
+            let character = diagnostic.pointer("/range/start/character")?.as_u64()? as usize;
+            Some((line, character))
+        }).collect::<Vec<_>>();
+        positions.sort_unstable();
+        let cursor = self.buf().cursor;
+        let next = if forward {
+            positions.iter().copied().find(|(line, _)| *line > cursor.line)
+                .or_else(|| positions.first().copied())
+        } else {
+            positions.iter().copied().rev().find(|(line, _)| *line < cursor.line)
+                .or_else(|| positions.last().copied())
+        };
+        if let Some((line, character)) = next {
+            let text = self.buf().line_text(line).unwrap_or_default();
+            let column = char_column_from_utf16(&text, character);
+            self.buf_mut().cursor = self.buf().clamp(Pos::new(line, column));
+            self.say(if forward { "Next diagnostic" } else { "Previous diagnostic" });
+        } else {
+            self.say("No diagnostics in the current file");
+        }
+    }
+
+    pub(crate) fn lsp_code_actions(&mut self) {
+        if !self.lsp_ready {
+            self.say("LSP is not active; use M-x lsp to enable it");
+            return;
+        }
+        self.sync_lsp_document();
+        let Some(path) = self.buf().path.clone() else {
+            self.say("LSP requires a file-backed buffer");
+            return;
+        };
+        let Ok(uri) = crate::lsp::file_uri(&path) else {
+            self.say("Could not encode the current file path for LSP");
+            return;
+        };
+        if self.lsp_session.as_ref().and_then(|session|
+            crate::lsp::server_for_path_with_id(&path, &session.server_id)
+        ).is_none() {
+            self.say("No active language server supports this file");
+            return;
+        }
+        let (start, end) = if self.buf().mark_active {
+            let mark = self.buf().mark.unwrap_or(self.buf().cursor);
+            (mark.min(self.buf().cursor), mark.max(self.buf().cursor))
+        } else {
+            (self.buf().cursor, self.buf().cursor)
+        };
+        let position = |pos: Pos| {
+            let text = self.buf().line_text(pos.line).unwrap_or_default();
+            serde_json::json!({
+                "line":pos.line,
+                "character":text.chars().take(pos.col).map(char::len_utf16).sum::<usize>()
+            })
+        };
+        let diagnostics = self.lsp_diagnostics.get(&path).into_iter().flatten()
+            .filter(|diagnostic| {
+                let from = diagnostic.pointer("/range/start/line").and_then(serde_json::Value::as_u64).unwrap_or(u64::MAX);
+                let to = diagnostic.pointer("/range/end/line").and_then(serde_json::Value::as_u64).unwrap_or(from);
+                from <= end.line as u64 && to >= start.line as u64
+            }).cloned().collect::<Vec<_>>();
+        let start_position = position(start);
+        let end_position = position(end);
+        let Some(session) = self.lsp_session.as_mut() else {
+            self.say("LSP session stopped before the code action ran");
+            return;
+        };
+        match session.request("textDocument/codeAction", serde_json::json!({
+            "textDocument":{"uri":uri},
+            "range":{"start":start_position,"end":end_position},
+            "context":{"diagnostics":diagnostics,"triggerKind":1}
+        })) {
+            Ok(id) => {
+                self.lsp_requests.insert(id, (LspRequestKind::CodeActions, path));
+                self.say("LSP: looking for code actions...");
+            }
+            Err(error) => self.say(error),
+        }
     }
 
     fn lsp_diagnostics_cmd(&mut self) {
@@ -247,6 +531,8 @@ impl Editor {
                     self.lsp_ready = false;
                     self.lsp_session = None;
                     self.lsp_open_documents.clear();
+                    self.lsp_completion_requests.clear();
+                    self.lsp_completion_requested = None;
                     self.lsp_diagnostics.clear();
                     self.lsp_float = None;
                     redraw = true;
@@ -265,7 +551,7 @@ impl Editor {
                 }
                 crate::lsp::Event::Response { id, result } => {
                     if let Some((kind, path)) = self.lsp_requests.remove(&id) {
-                        self.lsp_handle_response(kind, &path, result);
+                        self.lsp_handle_response(id, kind, &path, result);
                         redraw = true;
                     }
                 }
@@ -274,8 +560,11 @@ impl Editor {
         redraw
     }
 
-    fn lsp_handle_response(&mut self, kind: LspRequestKind, source: &Path, result: serde_json::Value) {
+    fn lsp_handle_response(&mut self, id: u64, kind: LspRequestKind, source: &Path, result: serde_json::Value) {
         if result.get("error").is_some_and(|error| !error.is_null()) {
+            if matches!(kind, LspRequestKind::Completion) {
+                self.lsp_completion_requests.remove(&id);
+            }
             self.say(format!("LSP request failed: {}", result["error"]));
             return;
         }
@@ -339,7 +628,222 @@ impl Editor {
                 }
                 self.open_special("*LSP Signature*", BufKind::Help, &lines.join("\n"), Vec::new(), false);
             }
+            LspRequestKind::Completion => {
+                let Some((path, buffer_index, cursor, version)) = self.lsp_completion_requests.remove(&id) else { return };
+                if self.bufs.get(buffer_index).is_some_and(|buffer|
+                    buffer.path.as_ref() == Some(&path) && buffer.version == version && buffer.cursor == cursor
+                ) && self.cur == buffer_index {
+                    self.lsp_add_completion_items(result);
+                }
+            }
+            LspRequestKind::Rename => match self.apply_lsp_workspace_edit(&result) {
+                Ok(0) => self.say("LSP: rename returned no workspace changes"),
+                Ok(count) => self.say(format!("LSP rename applied to {count} file(s)")),
+                Err(error) => self.say(format!("Could not apply LSP rename: {error}")),
+            },
+            LspRequestKind::References => self.lsp_show_references(result),
+            LspRequestKind::CodeActions => self.lsp_show_code_actions(result),
+            LspRequestKind::ExecuteCommand => self.say("LSP command completed"),
+            LspRequestKind::WorkspaceSymbols => self.lsp_show_workspace_symbols(result),
         }
+    }
+
+    fn lsp_add_completion_items(&mut self, result: serde_json::Value) {
+        let Some(items) = result.as_array().or_else(|| result.get("items").and_then(serde_json::Value::as_array)) else {
+            return;
+        };
+        let mut remote = Vec::new();
+        let mut edits = HashMap::new();
+        for item in items {
+            let Some(label) = item.get("label").and_then(serde_json::Value::as_str) else { continue };
+            if label.is_empty() || edits.contains_key(label) {
+                continue;
+            }
+            edits.insert(label.to_string(), item.clone());
+            remote.push(label.to_string());
+        }
+        if remote.is_empty() {
+            return;
+        }
+        let mut combined = remote;
+        combined.extend(self.completion.items.iter().filter(|item| !edits.contains_key(*item)).cloned());
+        combined.truncate(20);
+        self.completion.items = combined;
+        self.completion.lsp_items = edits;
+        self.completion.selected = 0;
+    }
+
+    fn lsp_show_references(&mut self, result: serde_json::Value) {
+        let Some(locations) = result.as_array() else {
+            self.say("LSP returned an invalid references result");
+            return;
+        };
+        let mut lines = Vec::new();
+        let mut meta = Vec::new();
+        for location in locations {
+            let Some(uri) = location.get("uri").and_then(serde_json::Value::as_str) else { continue };
+            let Some(range) = location.get("range") else { continue };
+            let Some(line) = range.pointer("/start/line").and_then(serde_json::Value::as_u64) else { continue };
+            let character = range.pointer("/start/character").and_then(serde_json::Value::as_u64).unwrap_or(0) as usize;
+            let end_character = range.pointer("/end/character").and_then(serde_json::Value::as_u64).unwrap_or(character as u64) as usize;
+            let Ok(url) = url::Url::parse(uri) else { continue };
+            let Ok(path) = url.to_file_path() else { continue };
+            let text = self.bufs.iter().find(|buffer| buffer.path.as_ref() == Some(&path))
+                .and_then(|buffer| buffer.line_text(line as usize))
+                .or_else(|| std::fs::read_to_string(&path).ok()
+                    .and_then(|text| text.lines().nth(line as usize).map(str::to_string)))
+                .unwrap_or_default();
+            let column = char_column_from_utf16(&text, character);
+            let end_column = char_column_from_utf16(&text, end_character);
+            lines.push(format!("{}:{}:{}: {}", path.display(), line + 1, column + 1, text.trim()));
+            meta.push(LineMeta::Grep {
+                path: path.to_string_lossy().into_owned(),
+                line: line as usize + 1,
+                match_start: column,
+                match_end: end_column.max(column),
+            });
+        }
+        if lines.is_empty() {
+            self.say("LSP: no references found");
+        } else {
+            self.open_special("*LSP References*", BufKind::Grep, &lines.join("\n"), meta, false);
+        }
+    }
+
+    fn lsp_show_code_actions(&mut self, result: serde_json::Value) {
+        let Some(actions) = result.as_array().filter(|actions| !actions.is_empty()) else {
+            self.say("LSP: no code actions available");
+            return;
+        };
+        let actions = actions.clone();
+        let labels = actions.iter().enumerate().map(|(index, action)| {
+            let title = action.get("title").and_then(serde_json::Value::as_str).unwrap_or("Code action");
+            format!("{index}: {title}")
+        }).collect();
+        self.start_prompt(Prompt::new(
+            "LSP code action: ",
+            PKind::LspCodeAction { actions },
+            Some(labels),
+        ));
+    }
+
+    fn lsp_apply_code_action(&mut self, action: serde_json::Value) {
+        let mut applied = false;
+        if let Some(edit) = action.get("edit") {
+            match self.apply_lsp_workspace_edit(edit) {
+                Ok(count) if count > 0 => {
+                    applied = true;
+                    self.say(format!("Applied LSP code action to {count} file(s)"));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    self.say(format!("Could not apply LSP code action: {error}"));
+                    return;
+                }
+            }
+        }
+        let command = match action.get("command") {
+            Some(serde_json::Value::Object(command)) => command
+                .get("command")
+                .and_then(serde_json::Value::as_str)
+                .map(|name| (name.to_string(), command.get("arguments").cloned())),
+            Some(serde_json::Value::String(name)) => {
+                Some((name.clone(), action.get("arguments").cloned()))
+            }
+            _ => None,
+        };
+        if let Some((command_name, arguments)) = command {
+            let params = serde_json::json!({
+                "command":command_name,
+                "arguments":arguments.unwrap_or_else(|| serde_json::json!([]))
+            });
+            let source = self.buf().path.clone().unwrap_or_default();
+            let Some(session) = self.lsp_session.as_mut() else { return };
+            match session.request("workspace/executeCommand", params) {
+                Ok(id) => {
+                    self.lsp_requests.insert(id, (LspRequestKind::ExecuteCommand, source));
+                    self.say("LSP: executing code action...");
+                }
+                Err(error) => self.say(error),
+            }
+        } else if !applied {
+            self.say("LSP code action has no supported edit or command");
+        }
+    }
+
+    fn apply_lsp_workspace_edit(&mut self, edit: &serde_json::Value) -> Result<usize, String> {
+        let mut grouped: HashMap<PathBuf, Vec<serde_json::Value>> = HashMap::new();
+        if let Some(changes) = edit.get("changes").and_then(serde_json::Value::as_object) {
+            for (uri, edits) in changes {
+                let path = local_file_path(uri)?;
+                let edits = edits.as_array().ok_or("LSP workspace edit contains invalid changes")?;
+                grouped.entry(path).or_default().extend(edits.iter().cloned());
+            }
+        }
+        if let Some(changes) = edit.get("documentChanges").and_then(serde_json::Value::as_array) {
+            for change in changes {
+                let document = change.get("textDocument").ok_or("LSP resource operations are not supported")?;
+                let uri = document.get("uri").and_then(serde_json::Value::as_str)
+                    .ok_or("LSP workspace edit contains an invalid document URI")?;
+                let edits = change.get("edits").and_then(serde_json::Value::as_array)
+                    .ok_or("LSP workspace edit contains invalid document edits")?;
+                grouped.entry(local_file_path(uri)?).or_default().extend(edits.iter().cloned());
+            }
+        }
+        if grouped.is_empty() {
+            return Ok(0);
+        }
+
+        let mut prepared = Vec::new();
+        for (path, edits) in grouped {
+            let index = match self.bufs.iter().position(|buffer| buffer.path.as_ref() == Some(&path)) {
+                Some(index) => index,
+                None => self.open_path(&path).map_err(|error| error.to_string())?,
+            };
+            let buffer = self.bufs.get(index).ok_or("Could not load LSP edit target")?;
+            if buffer.read_only {
+                return Err(format!("{} is read-only", path.display()));
+            }
+            let mut positioned = Vec::new();
+            for edit in edits {
+                let range = edit.get("range").ok_or("LSP text edit has no range")?;
+                let (start, end) = lsp_range_positions(buffer, range)
+                    .ok_or_else(|| format!("LSP returned an invalid text range for {}", path.display()))?;
+                let text = edit.get("newText").and_then(serde_json::Value::as_str)
+                    .ok_or("LSP text edit has no replacement text")?.to_string();
+                positioned.push((start, end, text));
+            }
+            positioned.sort_by(|left, right| right.0.cmp(&left.0).then(right.1.cmp(&left.1)));
+            prepared.push((index, positioned));
+        }
+        for (index, edits) in &prepared {
+            let buffer = &mut self.bufs[*index];
+            buffer.begin_undo_group();
+            for (start, end, text) in edits {
+                buffer.replace(*start, *end, text);
+            }
+            buffer.end_undo_group();
+        }
+        let changed_documents = prepared.iter().filter_map(|(index, _)| {
+            let buffer = self.bufs.get(*index)?;
+            let path = buffer.path.as_ref()?;
+            self.lsp_open_documents.contains_key(path).then(|| {
+                (path.clone(), buffer.version, buffer.text())
+            })
+        }).collect::<Vec<_>>();
+        for (path, version, text) in changed_documents {
+            let Ok(uri) = crate::lsp::file_uri(&path) else { continue };
+            if let Some(session) = self.lsp_session.as_ref() {
+                session.notify("textDocument/didChange", serde_json::json!({
+                    "textDocument":{"uri":uri,"version":version},
+                    "contentChanges":[{"text":text}]
+                }))?;
+            }
+            if let Some((buffer_index, _)) = self.lsp_open_documents.get(&path).copied() {
+                self.lsp_open_documents.insert(path, (buffer_index, version));
+            }
+        }
+        Ok(prepared.len())
     }
 
     fn sync_lsp_document(&mut self) -> bool {
@@ -1462,7 +1966,10 @@ impl Editor {
         t.push_str("  SPC v d             show diagnostics for the current line\n");
         t.push_str("  M-x lsp             activate / deactivate LSP for the current file\n");
         t.push_str("  M-x lsp-servers     install / update a language server\n");
-        t.push_str("  M-x lsp-diagnostics list workspace diagnostics\n\n");
+        t.push_str("  M-x lsp-diagnostics list workspace diagnostics\n");
+        t.push_str("  Insert completion combines local/project and LSP suggestions\n");
+        t.push_str("  SPC v ww / ca / rr / rn workspace symbols / code action / references / rename\n");
+        t.push_str("  ]d / d[            next / previous diagnostic\n\n");
 
         t.push_str("LEADER — GIT (SPC g)\n");
         t.push_str("  SPC g s             repository status\n");
@@ -1805,6 +2312,10 @@ pub static COMMANDS: &[(&str, Cmd)] = &[
     ("lsp-servers", |e| e.lsp_manager_cmd()),
     ("lsp-diagnostics", |e| e.lsp_diagnostics_cmd()),
     ("lsp-diagnostic-float", |e| e.lsp_diagnostic_float()),
+    ("lsp-workspace-symbols", |e| e.lsp_workspace_symbols()),
+    ("lsp-code-action", |e| e.lsp_code_actions()),
+    ("lsp-references", |e| e.lsp_references()),
+    ("lsp-rename", |e| e.lsp_rename()),
     ("toggle-line-numbers", |e| e.toggle_line_numbers_cmd()),
     ("auto-indent-mode", |e| {
         e.auto_indent = !e.auto_indent;
@@ -1988,6 +2499,26 @@ fn char_column_from_utf16(text: &str, target: usize) -> usize {
     text.chars().count()
 }
 
+fn local_file_path(uri: &str) -> Result<PathBuf, String> {
+    let url = url::Url::parse(uri).map_err(|error| format!("Invalid LSP URI: {error}"))?;
+    url.to_file_path().map_err(|()| format!("LSP URI is not a local file: {uri}"))
+}
+
+fn lsp_range_positions(buffer: &Buffer, range: &serde_json::Value) -> Option<(Pos, Pos)> {
+    let position = |value: &serde_json::Value| {
+        let line = value.get("line")?.as_u64()? as usize;
+        let character = value.get("character")?.as_u64()? as usize;
+        let text = buffer.line_text(line)?;
+        if character > text.encode_utf16().count() {
+            return None;
+        }
+        Some(Pos::new(line, char_column_from_utf16(&text, character)))
+    };
+    let start = position(range.get("start")?)?;
+    let end = position(range.get("end")?)?;
+    (start <= end).then_some((start, end))
+}
+
 fn hover_contents(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::String(text) => text.clone(),
@@ -2063,6 +2594,7 @@ mod lsp_hover_tests {
     fn hover_buffer_uses_markdown_syntax_highlighting() {
         let mut editor = Editor::new();
         editor.lsp_handle_response(
+            1,
             LspRequestKind::Hover,
             &PathBuf::from("src/main.ts"),
             serde_json::json!({
@@ -2081,6 +2613,143 @@ mod lsp_hover_tests {
             editor.buf().meta.get(3),
             Some(LineMeta::LspCode { language, start: 3 }) if language == "typescript"
         ));
+    }
+
+    #[test]
+    fn completion_results_prioritize_server_items_and_apply_text_edits() {
+        let mut editor = Editor::new();
+        let path = PathBuf::from("/tmp/lsp-completion.rs");
+        editor.buf_mut().path = Some(path.clone());
+        editor.buf_mut().set_text("pri");
+        editor.buf_mut().cursor = Pos::new(0, 3);
+        editor.completion.range = Some((Pos::new(0, 0), Pos::new(0, 3)));
+        editor.completion.items = vec!["private_local".to_string()];
+        editor.lsp_completion_requests.insert(
+            7,
+            (path.clone(), editor.cur, editor.buf().cursor, editor.buf().version),
+        );
+
+        editor.lsp_handle_response(
+            7,
+            LspRequestKind::Completion,
+            &path,
+            serde_json::json!({
+                "result":{"items":[{
+                    "label":"print",
+                    "textEdit":{
+                        "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":3}},
+                        "newText":"print"
+                    }
+                },{
+                    "label":"printf",
+                    "textEdit":{
+                        "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":3}},
+                        "newText":"printf"
+                    }
+                }]}
+            }),
+        );
+        assert_eq!(editor.completion.items[0], "print");
+
+        editor.cycle_completion(true);
+        assert_eq!(editor.buf().text(), "print");
+        editor.cycle_completion(true);
+        assert_eq!(editor.buf().text(), "printf");
+    }
+
+    #[test]
+    fn applies_workspace_edits_using_utf16_positions() {
+        let mut editor = Editor::new();
+        let path = PathBuf::from("/tmp/lsp-rename.rs");
+        editor.buf_mut().path = Some(path.clone());
+        editor.buf_mut().set_text("😀name");
+        let uri = crate::lsp::file_uri(&path).unwrap();
+
+        editor.lsp_handle_response(
+            8,
+            LspRequestKind::Rename,
+            &path,
+            serde_json::json!({
+                "result":{"changes":{uri:[{
+                    "range":{"start":{"line":0,"character":2},"end":{"line":0,"character":6}},
+                    "newText":"value"
+                }]}}
+            }),
+        );
+
+        assert_eq!(editor.buf().text(), "😀value");
+        assert!(editor.buf().modified);
+    }
+
+    #[test]
+    fn code_action_response_opens_a_picker() {
+        let mut editor = Editor::new();
+        editor.lsp_handle_response(
+            9,
+            LspRequestKind::CodeActions,
+            Path::new("src/main.rs"),
+            serde_json::json!({
+                "result":[{"title":"Add missing import","kind":"quickfix"}]
+            }),
+        );
+        let Mode::Prompt(prompt) = &editor.mode else {
+            panic!("code actions should be selectable");
+        };
+        assert_eq!(
+            prompt.choices.as_deref(),
+            Some(&["0: Add missing import".to_string()][..])
+        );
+    }
+
+    #[test]
+    fn references_open_a_navigable_results_buffer() {
+        let mut editor = Editor::new();
+        let path = PathBuf::from("/tmp/lsp-reference.rs");
+        let uri = crate::lsp::file_uri(&path).unwrap();
+        editor.lsp_handle_response(
+            10,
+            LspRequestKind::References,
+            &path,
+            serde_json::json!({
+                "result":[{
+                    "uri":uri,
+                    "range":{"start":{"line":2,"character":4},"end":{"line":2,"character":8}}
+                }]
+            }),
+        );
+
+        assert_eq!(editor.buf().name, "*LSP References*");
+        assert!(editor.buf().lines[0].contains("/tmp/lsp-reference.rs:3:1:"));
+        assert!(matches!(
+            editor.buf().meta[0],
+            LineMeta::Grep { line: 3, match_start: 0, match_end: 0, .. }
+        ));
+    }
+
+    #[test]
+    fn workspace_symbols_open_a_navigable_results_buffer() {
+        let mut editor = Editor::new();
+        let path = PathBuf::from("/tmp/lsp-symbol.rs");
+        let uri = crate::lsp::file_uri(&path).unwrap();
+        editor.lsp_handle_response(
+            11,
+            LspRequestKind::WorkspaceSymbols,
+            Path::new(""),
+            serde_json::json!({
+                "result":[{
+                    "name":"main",
+                    "containerName":"app",
+                    "location":{
+                        "uri":uri,
+                        "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":4}}
+                    }
+                }]
+            }),
+        );
+
+        assert_eq!(editor.buf().name, "*LSP Workspace Symbols*");
+        assert!(editor.buf().lines[0].contains("main (app)"));
+        assert!(matches!(editor.buf().meta[0], LineMeta::Grep { line: 1, .. }));
     }
 }
 

@@ -1166,7 +1166,11 @@ impl Editor {
         if self.vim_pending == "]" || self.vim_pending == "[" {
             let forward = self.vim_pending == "]";
             self.vim_pending.clear();
-            if n == "c" { self.vim_jump_conflict(forward); }
+            if n == "c" {
+                self.vim_jump_conflict(forward);
+            } else if n == "d" {
+                self.lsp_diagnostic_jump(forward);
+            }
             return true;
         }
 
@@ -1215,6 +1219,13 @@ impl Editor {
         // While a leader sequence (SPC ...) is pending, skip these single-key
         // commands so keys like f/t/m/n reach the leader table below.
         let leader_pending = self.vim_pending.starts_with("SPC");
+        if !leader_pending && n == "[" && self.vim_op == Some('d') {
+            self.vim_op = None;
+            self.vim_count = 0;
+            self.vim_operator_count = 0;
+            self.lsp_diagnostic_jump(false);
+            return true;
+        }
         match if leader_pending { "" } else { n } {
             "]" | "[" => { self.vim_pending = n.to_string(); return true; }
             "m" => { self.vim_pending = "mark-set".into(); return true; }
@@ -1550,6 +1561,26 @@ impl Editor {
                     self.lsp_diagnostic_float();
                     return true;
                 }
+                "SPC v w w" => {
+                    self.vim_pending.clear();
+                    self.lsp_workspace_symbols();
+                    return true;
+                }
+                "SPC v c a" => {
+                    self.vim_pending.clear();
+                    self.lsp_code_actions();
+                    return true;
+                }
+                "SPC v r r" => {
+                    self.vim_pending.clear();
+                    self.lsp_references();
+                    return true;
+                }
+                "SPC v r n" => {
+                    self.vim_pending.clear();
+                    self.lsp_rename();
+                    return true;
+                }
 
                 // Project grep moved here to free <leader>g for Git.
                 "SPC SPC" => {
@@ -1722,7 +1753,8 @@ impl Editor {
                 }
 
                 // Prefixes that wait for the next key.
-                "SPC w" | "SPC w c" | "SPC r" | "SPC g" | "SPC p" | "SPC b" | "SPC c" | "SPC l" | "SPC v" => {
+                "SPC w" | "SPC w c" | "SPC r" | "SPC g" | "SPC p" | "SPC b" | "SPC c" | "SPC l" |
+                "SPC v" | "SPC v w" | "SPC v c" | "SPC v r" => {
                     self.vim_pending = chord;
                     self.say(format!("{} -", self.vim_pending));
                     return true;

@@ -51,6 +51,9 @@ pub enum PKind {
     WorkspaceDirectory,
     LspServer,
     LspServerAction { server_id: String },
+    LspRename { path: PathBuf, line: usize, character: usize },
+    LspCodeAction { actions: Vec<serde_json::Value> },
+    LspWorkspaceSymbols,
 }
 
 enum RunEvent {
@@ -104,6 +107,12 @@ enum LspRequestKind {
     Definition,
     Hover,
     Signature,
+    Completion,
+    Rename,
+    References,
+    CodeActions,
+    ExecuteCommand,
+    WorkspaceSymbols,
 }
 
 const ASYNC_FILE_LOAD_THRESHOLD: u64 = 8 * 1024 * 1024;
@@ -649,8 +658,10 @@ pub struct Completion {
     pub items: Vec<String>,
     pub selected: usize,
     pub range: Option<(Pos, Pos)>,
+    lsp_items: HashMap<String, serde_json::Value>,
     prefix: String,
     original: Option<String>,
+    original_range: Option<(Pos, Pos)>,
     original_cursor: Option<Pos>,
     preview: Option<String>,
 }
@@ -661,8 +672,10 @@ impl Completion {
             items: Vec::new(),
             selected: 0,
             range: None,
+            lsp_items: HashMap::new(),
             prefix: String::new(),
             original: None,
+            original_range: None,
             original_cursor: None,
             preview: None,
         }
@@ -672,8 +685,10 @@ impl Completion {
         self.items.clear();
         self.selected = 0;
         self.range = None;
+        self.lsp_items.clear();
         self.prefix.clear();
         self.original = None;
+        self.original_range = None;
         self.original_cursor = None;
         self.preview = None;
     }
@@ -781,8 +796,11 @@ pub struct Editor {
     pending_sql_schemas: Vec<PendingSqlSchema>,
     lsp_session: Option<crate::lsp::Session>,
     lsp_ready: bool,
+    lsp_enabled: bool,
     lsp_open_documents: HashMap<PathBuf, (usize, u64)>,
     lsp_requests: HashMap<u64, (LspRequestKind, PathBuf)>,
+    lsp_completion_requests: HashMap<u64, (PathBuf, usize, Pos, u64)>,
+    lsp_completion_requested: Option<(PathBuf, u64, Pos)>,
     pub(crate) lsp_diagnostics: HashMap<PathBuf, Vec<serde_json::Value>>,
     lsp_install: Option<PendingLspInstall>,
     pub(crate) lsp_float: Option<Vec<String>>,
@@ -863,6 +881,13 @@ impl Editor {
         let line_numbers = line_numbers_enabled().unwrap_or(false);
         #[cfg(test)]
         let line_numbers = false;
+        #[cfg(not(test))]
+        let (lsp_enabled, lsp_preference_error) = match crate::lsp::enabled_preference() {
+            Ok(enabled) => (enabled, None),
+            Err(error) => (false, Some(error)),
+        };
+        #[cfg(test)]
+        let (lsp_enabled, lsp_preference_error): (bool, Option<String>) = (false, None);
         let mut keymap = HashMap::new();
         let mut prefixes = HashSet::new();
         for (k, c) in BINDINGS {
@@ -875,7 +900,7 @@ impl Editor {
         let mut scratch = Buffer::new("*scratch*");
         scratch.hl = Highlighter::plain();
         let init_win = Window::new(1, 0);
-        Editor {
+        let mut editor = Editor {
             bufs: vec![scratch],
             cur: 0,
             prev_cur: None,
@@ -927,8 +952,11 @@ impl Editor {
             pending_sql_schemas: Vec::new(),
             lsp_session: None,
             lsp_ready: false,
+            lsp_enabled,
             lsp_open_documents: HashMap::new(),
             lsp_requests: HashMap::new(),
+            lsp_completion_requests: HashMap::new(),
+            lsp_completion_requested: None,
             lsp_diagnostics: HashMap::new(),
             lsp_install: None,
             lsp_float: None,
@@ -994,7 +1022,11 @@ impl Editor {
             search_highlight: None,
             screen_w: 80,
             screen_h: 24,
+        };
+        if let Some(error) = lsp_preference_error {
+            editor.say(format!("Could not read LSP preference: {error}"));
         }
+        editor
     }
 
     pub fn buf(&self) -> &Buffer {
@@ -2139,6 +2171,7 @@ impl Editor {
             }
         }
         self.refresh_git_info();
+        self.lsp_ensure_for_current_buffer();
     }
 
     pub fn open_path(&mut self, path: &Path) -> Result<usize, String> {
@@ -4055,24 +4088,58 @@ impl Editor {
     }
 
     fn preview_completion(&mut self) {
-        let Some((start, end)) = self.completion.range else {
+        if let (Some(original), Some((start, end))) =
+            (self.completion.original.clone(), self.completion.range)
+        {
+            let original_cursor = self.completion.original_cursor;
+            let original_range = self.completion.original_range;
+            let buffer = self.buf_mut();
+            buffer.replace(start, end, &original);
+            if let Some(cursor) = original_cursor {
+                buffer.cursor = cursor;
+            }
+            self.completion.range = original_range;
+        }
+        let Some((mut start, mut end)) = self.completion.range else {
             return;
         };
         let Some(candidate) = self.completion.items.get(self.completion.selected).cloned() else {
             return;
         };
+        let replacement = self.completion.lsp_items.get(&candidate).and_then(|item| {
+            if let Some(range) = item.pointer("/textEdit/range")
+                && let Some((edit_start, edit_end)) = lsp_range_positions(self.buf(), range)
+            {
+                start = edit_start;
+                end = edit_end;
+            } else if let Some(range) = item.pointer("/textEdit/replace")
+                && let Some((edit_start, edit_end)) = lsp_range_positions(self.buf(), range)
+            {
+                start = edit_start;
+                end = edit_end;
+            }
+            item.pointer("/textEdit/newText")
+                .or_else(|| {
+                    item.get("insertText").filter(|_| {
+                        item.get("insertTextFormat").and_then(serde_json::Value::as_u64) != Some(2)
+                    })
+                })
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        }).unwrap_or_else(|| candidate.clone());
         if self.completion.original.is_none() {
             let original_cursor = self.buf().cursor;
             let original = self.buf().text_in(start, end);
             self.completion.original = Some(original);
+            self.completion.original_range = Some((start, end));
             self.completion.original_cursor = Some(original_cursor);
         }
         let buffer = self.buf_mut();
         buffer.delete(start, end);
-        let preview_end = buffer.insert(start, &candidate);
+        let preview_end = buffer.insert(start, &replacement);
         buffer.cursor = preview_end;
         self.completion.range = Some((start, preview_end));
-        self.completion.preview = Some(candidate);
+        self.completion.preview = Some(replacement);
     }
 
     fn update_completion(&mut self) {
@@ -4187,8 +4254,10 @@ impl Editor {
         } else {
             0
         };
-        self.completion.range = (!self.completion.items.is_empty()).then_some(range);
+        self.completion.range = Some(range);
         self.completion.prefix = prefix;
+        self.completion.lsp_items.clear();
+        self.lsp_request_completion();
     }
 
     fn refresh_project_completion_words(&mut self) {
@@ -5089,6 +5158,22 @@ impl Editor {
             PKind::Command => { self.remember_command(value.trim()); self.run(value.trim()); },
             PKind::LspServer => self.lsp_server_selected(&value),
             PKind::LspServerAction { server_id } => self.lsp_server_action(&server_id, &value),
+            PKind::LspRename { path, line, character } =>
+                self.lsp_request_rename(path, line, character, value),
+            PKind::LspCodeAction { actions } => {
+                if let Some(index) = value.split_once(':').and_then(|(index, _)| index.parse::<usize>().ok())
+                    && let Some(action) = actions.get(index)
+                {
+                    self.lsp_apply_code_action(action.clone());
+                }
+            }
+            PKind::LspWorkspaceSymbols => {
+                if !value.trim().is_empty() {
+                    self.lsp_request_workspace_symbols(value);
+                } else {
+                    self.say("Workspace symbol query is empty");
+                }
+            }
             PKind::Goto => {
                 let (l, c) = match value.trim().split_once(':') {
                     Some((l, c)) => (l, c.parse::<usize>().unwrap_or(1).saturating_sub(1)),
