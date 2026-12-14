@@ -8,7 +8,6 @@ Binary name: `ow`.
 cargo build --release      # target/release/ow
 ow [+LINE] [FILE...]       # ow --help, ow --list-languages
 
-
 ```
 
 ## Editing model
