@@ -371,13 +371,19 @@ impl Editor {
             repo.head()
                 .ok()
                 .and_then(|h| h.peel_to_commit().ok())
-                .and_then(|c| c.summary().ok().flatten().map(|s| s.to_string()))
+                .and_then(|c| c.message().ok().map(str::to_string))
                 .unwrap_or_default()
         } else {
             String::new()
         };
-        let label = if amend { "Amend message: " } else { "Commit message: " };
-        self.start_prompt(Prompt::new(label, PKind::Commit { amend }, None).with_input(&pre));
+        let cursor = pre.len();
+        self.mode = Mode::CommitEditor(CommitEditor {
+            text: pre,
+            cursor,
+            amend,
+            submit_pending: false,
+        });
+        self.say("C-c C-c commit  |  C-g cancel  |  RET new line");
     }
 
     fn git_commit_now(&mut self, msg: &str, amend: bool) {

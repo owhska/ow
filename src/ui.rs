@@ -1410,6 +1410,76 @@ fn render_prompt_results_popup(
     input_cursor
 }
 
+fn render_commit_editor_popup(
+    buffer: &mut ratatui::buffer::Buffer,
+    area: Rect,
+    commit: &CommitEditor,
+) -> Option<(u16, u16)> {
+    if area.width < 24 || area.height < 7 {
+        return None;
+    }
+
+    let width = (area.width as usize * 8 / 10).clamp(24, 100).min(area.width as usize) as u16;
+    let height = (area.height as usize * 5 / 8).clamp(7, 16).min(area.height as usize) as u16;
+    let x = area.x + (area.width.saturating_sub(width)) / 2;
+    let y = area.y + area.height.saturating_sub(height) / 2;
+    let rect = Rect::new(x, y, width, height);
+    Clear.render(rect, buffer);
+
+    let border_style = Style::default().fg(border_color()).bg(c(LINE));
+    let body_style = Style::default().fg(c(FG)).bg(c(LINE));
+    let inner_width = width.saturating_sub(2) as usize;
+
+    buffer.set_string(x, y, format!("┌{}┐", "─".repeat(inner_width)), border_style);
+    let title = if commit.amend { " Amend commit " } else { " Commit message " };
+    let title_x = x + 2;
+    buffer.set_string(title_x, y, title, border_style.add_modifier(Modifier::BOLD));
+
+    let text_lines: Vec<&str> = commit.text.split('\n').collect();
+    let cursor_line = commit.text[..commit.cursor.min(commit.text.len())].matches('\n').count();
+    let row_count = height.saturating_sub(3) as usize;
+    let top = if cursor_line >= row_count {
+        cursor_line - row_count + 1
+    } else {
+        0
+    };
+
+    for row in 0..row_count {
+        let screen_y = y + 1 + row as u16;
+        buffer.set_string(x, screen_y, "│", border_style);
+        if let Some(line) = text_lines.get(top + row) {
+            let shown: String = line.chars().take(inner_width).collect();
+            buffer.set_string(x + 1, screen_y, shown, body_style);
+        }
+        buffer.set_string(x + width - 1, screen_y, "│", border_style);
+    }
+
+    let footer = " C-c C-c commit   C-g cancel ";
+    buffer.set_string(x, y + height - 2, format!("├{}┤", "─".repeat(inner_width)), border_style);
+    buffer.set_string(x + 1, y + height - 1, " ".repeat(inner_width), body_style);
+    buffer.set_string(
+        x + 1,
+        y + height - 1,
+        footer.chars().take(inner_width).collect::<String>(),
+        body_style.add_modifier(Modifier::BOLD),
+    );
+
+    let cursor_line_text = text_lines.get(cursor_line).copied().unwrap_or("");
+    let cursor_byte_in_line = commit.cursor.saturating_sub(
+        commit.text[..commit.cursor]
+            .rfind('\n')
+            .map(|index| index + 1)
+            .unwrap_or(0),
+    );
+    let cursor_col = cursor_line_text
+        .get(..cursor_byte_in_line.min(cursor_line_text.len()))
+        .map(|prefix| unicode_width::UnicodeWidthStr::width(prefix))
+        .unwrap_or(0);
+    let cursor_y = y + 1 + cursor_line.saturating_sub(top) as u16;
+    let cursor_x = x + 1 + cursor_col.min(inner_width) as u16;
+    (cursor_y < y + height - 1).then_some((cursor_x, cursor_y))
+}
+
 fn render_lsp_float(buffer: &mut ratatui::buffer::Buffer, area: Rect, lines: &[String]) {
     if area.width < 12 || area.height < 5 {
         return;
@@ -1605,6 +1675,9 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
     frame_buffer.set_string(0, echo_y, " ".repeat(width), Style::default());
 
     match &editor.mode {
+        Mode::CommitEditor(commit) => {
+            cursor = render_commit_editor_popup(frame_buffer, area, commit);
+        }
         Mode::Prompt(prompt) => {
             let popup_prompt = prompt.choices.is_some() && !matches!(&prompt.kind, PKind::Command);
             let display_input = prompt.display_input();

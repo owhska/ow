@@ -31,7 +31,6 @@ pub enum PKind {
     Kill,
     Command,
     Goto,
-    Commit { amend: bool },
     Checkout,
     Run,
     ProjFile,
@@ -297,12 +296,20 @@ pub struct YesNo {
     pub act: YAct,
 }
 
+pub struct CommitEditor {
+    pub text: String,
+    pub cursor: usize,
+    pub amend: bool,
+    pub submit_pending: bool,
+}
+
 pub enum Mode {
     Normal,
     Prompt(Prompt),
     ISearch(ISearch),
     QReplace(QReplace),
     YesNo(YesNo),
+    CommitEditor(CommitEditor),
 }
 
 // ----------------------------------------------------------------- windows
@@ -841,6 +848,8 @@ pub struct Editor {
     git_op_kind: Option<GitOperation>,
     git_op_started: Option<Instant>,
     git_op_frame: usize,
+    git_info_rx: Option<Receiver<Option<git::Info>>>,
+    git_marks_rx: Option<Receiver<(usize, u64, Option<Vec<u8>>)>>,
     run_stop_tx: Option<Sender<()>>,
     run_stopping: bool,
     run_dir: Option<PathBuf>,
@@ -999,6 +1008,8 @@ impl Editor {
             git_op_kind: None,
             git_op_started: None,
             git_op_frame: 0,
+            git_info_rx: None,
+            git_marks_rx: None,
             run_stop_tx: None,
             run_stopping: false,
             run_dir: None,
@@ -3695,28 +3706,128 @@ impl Editor {
     }
 
     pub fn refresh_git_info(&mut self) {
-        self.git = self.repo_here().map(|r| git::info(&r));
-        self.git_stamp = Instant::now();
+        #[cfg(test)]
+        {
+            self.git = self.repo_here().map(|r| git::info(&r));
+            self.git_stamp = Instant::now();
+            return;
+        }
+        #[cfg(not(test))]
+        {
+            if self.git_info_rx.is_some() {
+                return;
+            }
+            let Some(repo) = self.repo_here() else {
+                self.git = None;
+                self.git_stamp = Instant::now();
+                return;
+            };
+            let Some(root) = repo.workdir().map(Path::to_path_buf) else {
+                self.git = None;
+                self.git_stamp = Instant::now();
+                return;
+            };
+            let (sender, receiver) = mpsc::channel();
+            self.git_info_rx = Some(receiver);
+            self.git_stamp = Instant::now();
+            if std::thread::Builder::new()
+                .name("ow-git-info".into())
+                .spawn(move || {
+                    let info = match git2::Repository::open(root) {
+                        Ok(repo) => Some(git::info(&repo)),
+                        Err(_) => None,
+                    };
+                    let _ = sender.send(info);
+                })
+                .is_err()
+            {
+                self.git_info_rx = None;
+                self.git = None;
+                self.git_stamp = Instant::now();
+            }
+        }
     }
 
     pub fn refresh_marks(&mut self) {
-        let (path, text, n, version) = {
+        if self.git_marks_rx.is_some() {
+            return;
+        }
+        let (_buffer_index, path, text, n, version) = {
             let b = self.buf();
             if b.kind != BufKind::File {
                 return;
             }
             let Some(p) = b.path.clone() else { return };
-            (p, b.text(), b.line_count(), b.version)
+            (self.cur, p, b.text(), b.line_count(), b.version)
         };
-        let marks = self.repo_here().and_then(|r| {
-            let rel = git::rel_path(&r, &path)?;
-            git::line_marks(&r, &rel, text.as_bytes(), n)
-        });
-        let b = self.buf_mut();
-        b.git_tracked = marks.is_some();
-        b.git_marks = marks.unwrap_or_default();
-        b.git_marks_version = version;
-        self.git_marks_stamp = Instant::now();
+        let Some(repo) = self.repo_here() else { return };
+        let Some(rel) = git::rel_path(&repo, &path) else { return };
+        #[cfg(test)]
+        {
+            let marks = git::line_marks(&repo, &rel, text.as_bytes(), n);
+            let b = self.buf_mut();
+            b.git_tracked = marks.is_some();
+            b.git_marks = marks.unwrap_or_default();
+            b.git_marks_version = version;
+            self.git_marks_stamp = Instant::now();
+            return;
+        }
+        #[cfg(not(test))]
+        {
+            let Some(root) = repo.workdir().map(Path::to_path_buf) else { return };
+            let (sender, receiver) = mpsc::channel();
+            self.git_marks_rx = Some(receiver);
+            self.git_marks_stamp = Instant::now();
+            if std::thread::Builder::new()
+                .name("ow-git-marks".into())
+                .spawn(move || {
+                    let marks = git2::Repository::open(root)
+                        .ok()
+                        .and_then(|repo| git::line_marks(&repo, &rel, text.as_bytes(), n));
+                    let _ = sender.send((_buffer_index, version, marks));
+                })
+                .is_err()
+            {
+                self.git_marks_rx = None;
+            }
+        }
+    }
+
+    fn poll_git_info(&mut self) -> bool {
+        let result = match self.git_info_rx.as_ref().map(Receiver::try_recv) {
+            Some(Ok(info)) => Some(info),
+            Some(Err(TryRecvError::Disconnected)) => Some(None),
+            Some(Err(TryRecvError::Empty)) | None => None,
+        };
+        let Some(info) = result else {
+            return false;
+        };
+        self.git_info_rx = None;
+        self.git = info;
+        self.git_stamp = Instant::now();
+        true
+    }
+
+    fn poll_git_marks(&mut self) -> bool {
+        let result = match self.git_marks_rx.as_ref().map(Receiver::try_recv) {
+            Some(Ok(result)) => Some(result),
+            Some(Err(TryRecvError::Disconnected)) => None,
+            Some(Err(TryRecvError::Empty)) | None => return false,
+        };
+        self.git_marks_rx = None;
+        let Some((buffer_index, version, marks)) = result else {
+            return false;
+        };
+        let Some(buffer) = self.bufs.get_mut(buffer_index) else {
+            return false;
+        };
+        if buffer.version != version {
+            return false;
+        }
+        buffer.git_tracked = marks.is_some();
+        buffer.git_marks = marks.unwrap_or_default();
+        buffer.git_marks_version = version;
+        true
     }
 
     fn poll_run(&mut self) -> bool {
@@ -3797,6 +3908,8 @@ impl Editor {
     /// Idle work. Returns true when the screen needs a redraw.
     pub fn tick(&mut self) -> bool {
         let mut redraw = self.poll_run();
+        redraw |= self.poll_git_info();
+        redraw |= self.poll_git_marks();
         redraw |= self.poll_file_loads();
         redraw |= self.poll_directory_search();
         redraw |= self.poll_ai_completion();
@@ -4065,6 +4178,7 @@ impl Editor {
             Mode::ISearch(s) => self.isearch_key(s, key),
             Mode::QReplace(q) => self.qr_key(q, key),
             Mode::YesNo(y) => self.yesno_key(y, key),
+            Mode::CommitEditor(commit) => self.commit_editor_key(commit, key),
         }
         if matches!(self.mode, Mode::Normal) && self.vim_mode == VimMode::Insert {
             self.update_completion();
@@ -4471,9 +4585,15 @@ impl Editor {
         if self.git_op_rx.is_some() {
             return;
         }
+        let s = s.replace("\r\n", "\n").replace('\r', "\n");
+        if let Mode::CommitEditor(commit) = &mut self.mode {
+            commit.text.insert_str(commit.cursor, &s);
+            commit.cursor += s.len();
+            return;
+        }
         if self.buf().kind == BufKind::Terminal {
             if let Some(terminal) = &mut self.terminal {
-                if let Err(error) = terminal.paste(s) {
+                if let Err(error) = terminal.paste(&s) {
                     self.say(format!("Could not paste into terminal: {error}"));
                 }
             }
@@ -4906,6 +5026,86 @@ impl Editor {
         self.mode = Mode::Prompt(p);
     }
 
+    fn commit_editor_key(&mut self, mut commit: CommitEditor, key: Key) {
+        if matches!(key.name.as_str(), "C-g" | "ESC" | "C-[") {
+            self.mode = Mode::Normal;
+            commit.submit_pending = false;
+            self.say("Commit cancelled");
+            return;
+        }
+        if commit.submit_pending {
+            if key.name == "C-c" {
+                commit.submit_pending = false;
+                let message = commit.text.trim().to_string();
+                self.mode = Mode::Normal;
+                if message.is_empty() {
+                    self.say("Empty commit message: aborted");
+                } else {
+                    self.git_commit_now(&message, commit.amend);
+                }
+                return;
+            }
+            commit.submit_pending = false;
+        }
+        match key.name.as_str() {
+            "C-c" => commit.submit_pending = true,
+            "RET" | "M-RET" | "C-M-RET" | "C-RET" => {
+                commit.text.insert(commit.cursor, '\n');
+                commit.cursor += 1;
+            }
+            "DEL" | "<backspace>" => {
+                if commit.cursor > 0 {
+                    let previous = commit.text[..commit.cursor]
+                        .char_indices()
+                        .next_back()
+                        .map(|(index, _)| index)
+                        .unwrap_or(0);
+                    commit.text.replace_range(previous..commit.cursor, "");
+                    commit.cursor = previous;
+                }
+            }
+            "C-d" | "<delete>" => {
+                if commit.cursor < commit.text.len() {
+                    let end = commit.text[commit.cursor..]
+                        .chars()
+                        .next()
+                        .map(|character| commit.cursor + character.len_utf8())
+                        .unwrap_or(commit.text.len());
+                    commit.text.replace_range(commit.cursor..end, "");
+                }
+            }
+            "C-a" | "<home>" => {
+                commit.cursor = commit.text[..commit.cursor]
+                    .rfind('\n')
+                    .map(|index| index + 1)
+                    .unwrap_or(0);
+            }
+            "C-e" | "<end>" => {
+                commit.cursor = commit.text[commit.cursor..]
+                    .find('\n')
+                    .map(|index| commit.cursor + index)
+                    .unwrap_or(commit.text.len());
+            }
+            "C-b" | "<left>" => commit.cursor = commit.text[..commit.cursor]
+                .char_indices()
+                .next_back()
+                .map(|(index, _)| index)
+                .unwrap_or(0),
+            "C-f" | "<right>" => commit.cursor = commit.text[commit.cursor..]
+                .chars()
+                .next()
+                .map(|character| commit.cursor + character.len_utf8())
+                .unwrap_or(commit.text.len()),
+            _ => {
+                if let Some(c) = key.ch {
+                    commit.text.insert(commit.cursor, c);
+                    commit.cursor += c.len_utf8();
+                }
+            }
+        }
+        self.mode = Mode::CommitEditor(commit);
+    }
+
     fn prompt_key(&mut self, mut p: Prompt, key: Key) {
         let n = key.name.as_str();
         match n {
@@ -5188,7 +5388,6 @@ impl Editor {
                     Err(_) => self.say("Not a line number"),
                 }
             }
-            PKind::Commit { amend } => self.git_commit_now(value.trim(), amend),
             PKind::Checkout => self.git_checkout_now(value.trim()),
             PKind::Run => self.run_now(&value),
             PKind::ProjFile => self.project_open(&value),

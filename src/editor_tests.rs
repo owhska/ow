@@ -687,8 +687,9 @@ fn git_workflow_through_the_editor() {
     assert!(e.buf().lines.iter().any(|l| l.contains("a.txt")));
     keys(&mut e, "s s"); // stage first file line, then the next
     assert!(e.buf().lines.iter().any(|l| l.starts_with("Staged changes (2)")), "{:?}", e.buf().lines);
-    keys(&mut e, "c first SPC commit RET");
-    assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().summary().unwrap(), Some("first commit"));
+    keys(&mut e, "c first SPC commit RET More SPC detail C-c C-c");
+    let first_commit = repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(first_commit.message().unwrap(), "first commit\nMore detail");
     assert!(e.buf().lines.iter().any(|l| l.contains("clean")));
     keys(&mut e, "q");
 
@@ -702,7 +703,7 @@ fn git_workflow_through_the_editor() {
     keys(&mut e, "C-x C-s C-x v =");
     assert_eq!(e.buf().kind, BufKind::GitDiff);
     assert!(e.buf().lines.iter().any(|l| l == "+three"), "{:?}", e.buf().lines);
-    keys(&mut e, "q C-x v a C-x v c add SPC three RET");
+    keys(&mut e, "q C-x v a C-x v c add SPC three C-c C-c");
     assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().summary().unwrap(), Some("add three"));
 
     // log + show
