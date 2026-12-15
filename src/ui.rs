@@ -4,13 +4,13 @@ use crate::editor::*;
 use crate::image_widget::ImageWidget;
 use crate::syntax::palette::*;
 use crate::syntax::{
-    is_basic_theme, is_reverse_theme, is_solar_theme, is_vim_vim_theme, terminal_theme_style,
-    Highlighter,
+    Highlighter, is_basic_theme, is_github_dark_theme, is_reverse_theme, is_solar_theme,
+    is_vim_vim_theme, terminal_theme_style,
 };
+use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap};
-use ratatui::Frame;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -24,20 +24,12 @@ fn fg(color: Color) -> Style {
     Style::default().fg(color)
 }
 
-fn special_styles(
-    kind: BufKind,
-    line: &str,
-    meta: Option<&LineMeta>,
-) -> Option<Vec<Style>> {
+fn special_styles(kind: BufKind, line: &str, meta: Option<&LineMeta>) -> Option<Vec<Style>> {
     let length = line.chars().count();
     let mut styles = vec![Style::default(); length];
 
     let mut paint = |a: usize, b: usize, style: Style| {
-        for style_cell in styles
-            .iter_mut()
-            .take(b.min(length))
-            .skip(a)
-        {
+        for style_cell in styles.iter_mut().take(b.min(length)).skip(a) {
             *style_cell = style;
         }
     };
@@ -47,13 +39,29 @@ fn special_styles(
             if line.starts_with("Repository:") || line.starts_with("Branch:") {
                 paint(0, 11, fg(c(TYPE)).add_modifier(Modifier::BOLD));
             } else if line == "Nothing to commit, working tree clean" {
-                paint(0, length, fg(git_staged_color()).add_modifier(Modifier::BOLD));
+                paint(
+                    0,
+                    length,
+                    fg(git_staged_color()).add_modifier(Modifier::BOLD),
+                );
             } else if line.starts_with("Staged") {
-                paint(0, length, fg(git_staged_color()).add_modifier(Modifier::BOLD));
+                paint(
+                    0,
+                    length,
+                    fg(git_staged_color()).add_modifier(Modifier::BOLD),
+                );
             } else if line.starts_with("Unstaged") {
-                paint(0, length, fg(git_unstaged_color()).add_modifier(Modifier::BOLD));
+                paint(
+                    0,
+                    length,
+                    fg(git_unstaged_color()).add_modifier(Modifier::BOLD),
+                );
             } else if line.starts_with("Untracked") {
-                paint(0, length, fg(git_untracked_color()).add_modifier(Modifier::BOLD));
+                paint(
+                    0,
+                    length,
+                    fg(git_untracked_color()).add_modifier(Modifier::BOLD),
+                );
             } else if line.starts_with(" s stage") {
                 paint(0, length, fg(c(DIM)));
             } else if let Some(LineMeta::File { staged, .. }) = meta {
@@ -87,13 +95,22 @@ fn special_styles(
                 paint(0, length, fg(c(TYPE)).add_modifier(Modifier::BOLD));
             } else if line.starts_with("stash@{") {
                 if let Some(end) = line.find('}') {
-                    paint(0, end + 1, fg(git_commit_id_color()).add_modifier(Modifier::BOLD));
+                    paint(
+                        0,
+                        end + 1,
+                        fg(git_commit_id_color()).add_modifier(Modifier::BOLD),
+                    );
                     paint(end + 3, end + 43, fg(c(DIM)));
                 }
             }
         }
         BufKind::Grep => match meta {
-            Some(LineMeta::Grep { path, line: line_number, match_start, match_end }) => {
+            Some(LineMeta::Grep {
+                path,
+                line: line_number,
+                match_start,
+                match_end,
+            }) => {
                 let path_length = path.chars().count();
 
                 paint(0, path_length, fg(c(TYPE)));
@@ -108,7 +125,12 @@ fn special_styles(
             _ => paint(0, length, bold()),
         },
         BufKind::Run => match meta {
-            Some(LineMeta::Grep { path, line: line_number, match_start, match_end }) => {
+            Some(LineMeta::Grep {
+                path,
+                line: line_number,
+                match_start,
+                match_end,
+            }) => {
                 let path_length = path.chars().count();
 
                 paint(0, path_length, fg(c(TYPE)));
@@ -125,7 +147,11 @@ fn special_styles(
                 paint(2, length, fg(c(TYPE)).add_modifier(Modifier::BOLD));
             }
             _ if line.starts_with("Directory:") => {
-                paint(0, "Directory:".len(), fg(c(TYPE)).add_modifier(Modifier::BOLD));
+                paint(
+                    0,
+                    "Directory:".len(),
+                    fg(c(TYPE)).add_modifier(Modifier::BOLD),
+                );
                 paint("Directory:".len(), length, fg(c(DIM)));
             }
             _ if line.starts_with("Command running...") => {
@@ -139,7 +165,9 @@ fn special_styles(
                 let color = if successful { c(INFO) } else { c(ERROR) };
                 paint(0, length, fg(color).add_modifier(Modifier::BOLD));
             }
-            _ if line.starts_with("Process terminated") || line.starts_with("Could not start command:") => {
+            _ if line.starts_with("Process terminated")
+                || line.starts_with("Could not start command:") =>
+            {
                 paint(0, length, fg(c(ERROR)).add_modifier(Modifier::BOLD));
             }
             _ if line.starts_with("Process stopped by user") => {
@@ -312,7 +340,10 @@ fn apply_sql_result_styles(
             let mut offset = 0;
             for cell in line.split('|') {
                 let value = cell.trim();
-                let leading = cell.chars().take_while(|character| character.is_whitespace()).count();
+                let leading = cell
+                    .chars()
+                    .take_while(|character| character.is_whitespace())
+                    .count();
                 let start = offset + leading;
                 let end = start + value.chars().count();
                 let style = if value.eq_ignore_ascii_case("null") {
@@ -372,10 +403,7 @@ fn paint_line(
             }
         }
 
-        if display_column >= left
-            && display_column + cell_width <= left + width
-            && cell_width > 0
-        {
+        if display_column >= left && display_column + cell_width <= left + width && cell_width > 0 {
             let x = x0 + (display_column - left) as u16;
 
             if character == '\t' {
@@ -412,13 +440,17 @@ fn render_terminal_window(
     is_active: bool,
     cursor_position: &mut Option<(u16, u16)>,
 ) {
-    let Some(terminal) = &editor.terminal else { return };
+    let Some(terminal) = &editor.terminal else {
+        return;
+    };
     let screen = terminal.screen();
     let text_height = rect.height.saturating_sub(1);
 
     for row in 0..text_height {
         for col in 0..rect.width {
-            let Some(cell) = screen.cell(row, col) else { continue };
+            let Some(cell) = screen.cell(row, col) else {
+                continue;
+            };
             if cell.is_wide_continuation() {
                 continue;
             }
@@ -451,7 +483,12 @@ fn render_terminal_window(
 
     let mode_line_y = rect.y + rect.height - 1;
     let mode_style = status_line_style(is_active);
-    frame_buffer.set_string(rect.x, mode_line_y, " ".repeat(rect.width as usize), mode_style);
+    frame_buffer.set_string(
+        rect.x,
+        mode_line_y,
+        " ".repeat(rect.width as usize),
+        mode_style,
+    );
     frame_buffer.set_string(
         rect.x,
         mode_line_y,
@@ -493,7 +530,12 @@ fn render_window(
         let buffer = &editor.bufs[window.buf_idx];
         let mode_line_y = rect.y + rect.height.saturating_sub(1);
         let mode_style = status_line_style(is_active);
-        frame_buffer.set_string(rect.x, mode_line_y, " ".repeat(rect.width as usize), mode_style);
+        frame_buffer.set_string(
+            rect.x,
+            mode_line_y,
+            " ".repeat(rect.width as usize),
+            mode_style,
+        );
         let mode_str = match buffer.image_render_mode {
             crate::buffer::ImageRenderMode::Graphic => "Graphic",
             crate::buffer::ImageRenderMode::Quadrants => "Quadrants",
@@ -514,10 +556,11 @@ fn render_window(
         return;
     }
     if editor.bufs[window.buf_idx].kind == BufKind::Terminal {
-        let resize_error = editor
-            .terminal
-            .as_mut()
-            .and_then(|terminal| terminal.resize(rect.width, rect.height.saturating_sub(1)).err());
+        let resize_error = editor.terminal.as_mut().and_then(|terminal| {
+            terminal
+                .resize(rect.width, rect.height.saturating_sub(1))
+                .err()
+        });
         if let Some(error) = resize_error {
             editor.say(format!("Could not resize terminal: {error}"));
         }
@@ -526,11 +569,7 @@ fn render_window(
     }
 
     let line_numbers = editor.line_numbers;
-    let git_info = if is_active {
-        editor.git.clone()
-    } else {
-        None
-    };
+    let git_info = if is_active { editor.git.clone() } else { None };
     let search_highlight = editor.search_highlight;
     let ai_suggestion = if is_active && editor.vim_mode == VimMode::Insert {
         editor.current_ai_suggestion().map(str::to_string)
@@ -562,11 +601,7 @@ fn render_window(
         window.top.min(line_count.saturating_sub(1))
     };
 
-    let left = if is_active {
-        buffer.left
-    } else {
-        window.left
-    };
+    let left = if is_active { buffer.left } else { window.left };
 
     let cursor = if is_active {
         buffer.cursor
@@ -601,12 +636,7 @@ fn render_window(
             BufKind::Help if buffer.hl.name == "Markdown" => {
                 let mut styles = buffer.line_styles(line_index).map(|styles| styles.to_vec());
                 if let Some(styles) = styles.as_mut() {
-                    apply_hover_code_syntax(
-                        buffer,
-                        line_index,
-                        styles,
-                        &mut hover_code_blocks,
-                    );
+                    apply_hover_code_syntax(buffer, line_index, styles, &mut hover_code_blocks);
                 }
                 styles.map(Arc::from)
             }
@@ -661,7 +691,10 @@ fn render_window(
                 overlays.push((
                     0,
                     line_length,
-                    git_diff_hunk_color().map(fg).unwrap_or_default().add_modifier(Modifier::BOLD),
+                    git_diff_hunk_color()
+                        .map(fg)
+                        .unwrap_or_default()
+                        .add_modifier(Modifier::BOLD),
                 ));
             } else if (line.starts_with('+') && !line.starts_with("+++"))
                 || (line.starts_with('-') && !line.starts_with("---"))
@@ -696,15 +729,24 @@ fn render_window(
             if line_index >= start.line && line_index <= end.line {
                 if editor.vim_mode == VimMode::VisualLine {
                     // Line-wise Visual mode: highlight the entire line.
+                    overlays.push((0, line_length, Style::default().bg(c(SEL))));
+                } else if editor.vim_mode == VimMode::VisualBlock {
+                    let left = buffer
+                        .mark
+                        .map(|m| m.col)
+                        .unwrap_or(start.col)
+                        .min(buffer.cursor.col);
+                    let right = buffer
+                        .mark
+                        .map(|m| m.col)
+                        .unwrap_or(start.col)
+                        .max(buffer.cursor.col)
+                        .saturating_add(1);
                     overlays.push((
-                        0,
-                        line_length,
+                        left.min(line_length),
+                        right.min(line_length),
                         Style::default().bg(c(SEL)),
                     ));
-                } else if editor.vim_mode == VimMode::VisualBlock {
-                    let left = buffer.mark.map(|m| m.col).unwrap_or(start.col).min(buffer.cursor.col);
-                    let right = buffer.mark.map(|m| m.col).unwrap_or(start.col).max(buffer.cursor.col).saturating_add(1);
-                    overlays.push((left.min(line_length), right.min(line_length), Style::default().bg(c(SEL))));
                 } else if editor.vim_mode == VimMode::Visual {
                     // Character-wise Visual mode: highlight only from the
                     // selection start column to the cursor column.
@@ -721,11 +763,7 @@ fn render_window(
                     };
 
                     if start_column < end_column {
-                        overlays.push((
-                            start_column,
-                            end_column,
-                            Style::default().bg(c(SEL)),
-                        ));
+                        overlays.push((start_column, end_column, Style::default().bg(c(SEL))));
                     }
                 }
             }
@@ -734,7 +772,11 @@ fn render_window(
         if is_active && editor.vim_mode == VimMode::Insert {
             for pos in &editor.vim_multi_cursors {
                 if pos.line == line_index && pos.col < line_length {
-                    overlays.push((pos.col, pos.col + 1, Style::default().bg(warn_color()).fg(Color::Black)));
+                    overlays.push((
+                        pos.col,
+                        pos.col + 1,
+                        Style::default().bg(warn_color()).fg(Color::Black),
+                    ));
                 }
             }
         }
@@ -813,17 +855,14 @@ fn render_window(
                 }
 
                 if line_number_width > 0 {
-                    let number = format!(
-                        "{:>width$} ",
-                        line_index + 1,
-                        width = line_number_width - 1
-                    );
+                    let number =
+                        format!("{:>width$} ", line_index + 1, width = line_number_width - 1);
                     let number_style = if (is_reverse_theme() || is_vim_vim_theme())
                         && is_active
                         && line_index == cursor.line
                     {
                         cursor_line_number_style()
-                    } else if (is_solar_theme() || is_basic_theme())
+                    } else if (is_github_dark_theme() || is_solar_theme() || is_basic_theme())
                         && is_active
                         && line_index == cursor.line
                     {
@@ -831,7 +870,12 @@ fn render_window(
                     } else {
                         fg(c(DIM))
                     };
-                    frame_buffer.set_string(rect.x + git_gutter_width as u16, y, number, number_style);
+                    frame_buffer.set_string(
+                        rect.x + git_gutter_width as u16,
+                        y,
+                        number,
+                        number_style,
+                    );
                 }
             }
 
@@ -878,7 +922,8 @@ fn render_window(
             }
 
             if is_active
-                && (is_solar_theme()
+                && (is_github_dark_theme()
+                    || is_solar_theme()
                     || is_basic_theme()
                     || is_reverse_theme()
                     || is_vim_vim_theme())
@@ -934,9 +979,7 @@ fn render_window(
                                 " ".repeat(git_gutter_width + line_number_width),
                                 Style::default(),
                             );
-                            let overlays = [
-                                (0, completion_line.chars().count(), fg(c(DIM))),
-                            ];
+                            let overlays = [(0, completion_line.chars().count(), fg(c(DIM)))];
                             paint_line(
                                 frame_buffer,
                                 rect.x + (git_gutter_width + line_number_width) as u16,
@@ -972,10 +1015,7 @@ fn render_window(
     } else if top + text_height >= line_count {
         "Bot".to_string()
     } else {
-        format!(
-            "{}%",
-            top * 100 / (line_count - text_height).max(1)
-        )
+        format!("{}%", top * 100 / (line_count - text_height).max(1))
     };
 
     let language = if buffer.kind == BufKind::File {
@@ -1039,12 +1079,7 @@ fn render_window(
     let mode_line_y = rect.y + rect.height - 1;
     let width = rect.width as usize;
 
-    frame_buffer.set_string(
-        rect.x,
-        mode_line_y,
-        " ".repeat(width),
-        mode_line_style,
-    );
+    frame_buffer.set_string(rect.x, mode_line_y, " ".repeat(width), mode_line_style);
 
     let left_length = left_text.chars().count();
     let right_length = right_text.chars().count();
@@ -1052,10 +1087,7 @@ fn render_window(
     frame_buffer.set_string(
         rect.x,
         mode_line_y,
-        left_text
-            .chars()
-            .take(width)
-            .collect::<String>(),
+        left_text.chars().take(width).collect::<String>(),
         mode_line_style,
     );
 
@@ -1075,10 +1107,7 @@ fn render_window(
             buffer.tab_width,
         );
 
-        if cursor.line >= top
-            && cursor.line < top + text_height
-            && display_column >= left
-        {
+        if cursor.line >= top && cursor.line < top + text_height && display_column >= left {
             let x = rect.x
                 + (git_gutter_width + line_number_width) as u16
                 + (display_column - left) as u16;
@@ -1091,24 +1120,39 @@ fn render_window(
     }
 }
 
-fn render_project_tree(
-    buffer: &mut ratatui::buffer::Buffer,
-    editor: &Editor,
-    rect: Rect,
-) {
-    let Some(tree) = &editor.project_tree else { return };
-    let title: String = tree.root.to_string_lossy().chars().take(rect.width as usize).collect();
+fn render_project_tree(buffer: &mut ratatui::buffer::Buffer, editor: &Editor, rect: Rect) {
+    let Some(tree) = &editor.project_tree else {
+        return;
+    };
+    let title: String = tree
+        .root
+        .to_string_lossy()
+        .chars()
+        .take(rect.width as usize)
+        .collect();
     buffer.set_string(0, 0, title, bold().fg(c(TYPE)));
 
     let visible_height = rect.height.saturating_sub(1) as usize;
-    for (offset, entry) in tree.entries.iter().skip(tree.top).take(visible_height).enumerate() {
+    for (offset, entry) in tree
+        .entries
+        .iter()
+        .skip(tree.top)
+        .take(visible_height)
+        .enumerate()
+    {
         let marker = if entry.is_dir {
             if entry.expanded { "v " } else { "> " }
         } else {
             "  "
         };
         let suffix = if entry.is_dir { "/" } else { "" };
-        let line = format!("{}{}{}{}", "  ".repeat(entry.depth), marker, entry.name, suffix);
+        let line = format!(
+            "{}{}{}{}",
+            "  ".repeat(entry.depth),
+            marker,
+            entry.name,
+            suffix
+        );
         let style = if entry.is_dir {
             fg(c(FUNC)).add_modifier(Modifier::BOLD)
         } else {
@@ -1192,12 +1236,7 @@ fn render_completion_popup(
     for index in 0..rows {
         let row_y = y + index as u16 + 1;
         buffer.set_string(x, row_y, "│", border_style);
-        buffer.set_string(
-            x + 1,
-            row_y,
-            " ".repeat(inner_width),
-            body_style,
-        );
+        buffer.set_string(x + 1, row_y, " ".repeat(inner_width), body_style);
         let style = if index == completion.selected {
             selected_style
         } else {
@@ -1205,7 +1244,11 @@ fn render_completion_popup(
         };
         let item_width = inner_width.saturating_sub(3);
         let item = truncate_display_width(&completion.items[index], item_width);
-        let marker = if index == completion.selected { "> " } else { "  " };
+        let marker = if index == completion.selected {
+            "> "
+        } else {
+            "  "
+        };
         buffer.set_string(x + 1, row_y, format!("{marker}{item}"), style);
         buffer.set_string(x + panel_width - 1, row_y, "│", border_style);
     }
@@ -1236,8 +1279,12 @@ fn render_prompt_results_popup(
         return None;
     }
     let rows = panel_height.saturating_sub(4) as usize;
-    let x = area.x.saturating_add(area.width.saturating_sub(panel_width) / 2);
-    let y = area.y.saturating_add((available_height as u16).saturating_sub(panel_height) / 2);
+    let x = area
+        .x
+        .saturating_add(area.width.saturating_sub(panel_width) / 2);
+    let y = area
+        .y
+        .saturating_add((available_height as u16).saturating_sub(panel_height) / 2);
 
     let border_style = Style::default().fg(border_color()).bg(c(LINE));
     let body_style = Style::default().fg(c(FG)).bg(c(LINE));
@@ -1269,8 +1316,8 @@ fn render_prompt_results_popup(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let mut preview_highlighter = preview_entry
-        .map(|(path, _, _)| Highlighter::detect(Some(Path::new(path)), ""));
+    let mut preview_highlighter =
+        preview_entry.map(|(path, _, _)| Highlighter::detect(Some(Path::new(path)), ""));
     let preview_start = preview_entry
         .map(|(_, match_line, preview_lines)| {
             let visible_lines = rows.saturating_sub(1);
@@ -1286,7 +1333,7 @@ fn render_prompt_results_popup(
     let top = format!("┌{}┐", "─".repeat(inner_width));
     let bottom = format!("└{}┘", "─".repeat(inner_width));
     let separator = format!("├{}┤", "─".repeat(inner_width));
-    
+
     for row in 0..panel_height {
         for col in 0..panel_width {
             if let Some(cell) = buffer.cell_mut((x + col, y + row)) {
@@ -1308,7 +1355,9 @@ fn render_prompt_results_popup(
 
     let before_cursor: String = display_input.chars().take(prompt.cur).collect();
     let cursor_offset = unicode_width::UnicodeWidthStr::width(prompt.label.as_str())
-        .saturating_add(unicode_width::UnicodeWidthStr::width(before_cursor.as_str()))
+        .saturating_add(unicode_width::UnicodeWidthStr::width(
+            before_cursor.as_str(),
+        ))
         .min(field_width.saturating_sub(1)) as u16;
     let input_cursor = Some((x + 2 + cursor_offset, y + 1));
     let start = prompt
@@ -1332,13 +1381,18 @@ fn render_prompt_results_popup(
         }
         let index = start + row;
         if index < count {
-            let style = if index == prompt.sel { selected_style } else { body_style };
+            let style = if index == prompt.sel {
+                selected_style
+            } else {
+                body_style
+            };
             let text_width = list_width.saturating_sub(2);
             let item = truncate_display_width(&prompt.matches[index], text_width);
             let marker = if index == prompt.sel { "> " } else { "  " };
             if let PKind::ProjGrepResults { entries, .. } = &prompt.kind {
-                if let Some((_, LineMeta::Grep { path, line, .. }, _)) =
-                    entries.iter().find(|(label, _, _)| label == &prompt.matches[index])
+                if let Some((_, LineMeta::Grep { path, line, .. }, _)) = entries
+                    .iter()
+                    .find(|(label, _, _)| label == &prompt.matches[index])
                 {
                     let file_line = truncate_display_width(&format!("{path}:{line}"), text_width);
                     buffer.set_string(x + 1, row_y, format!("{marker}{file_line}"), style);
@@ -1364,11 +1418,9 @@ fn render_prompt_results_popup(
                         let source_text =
                             truncate_display_width(text, preview_width.saturating_sub(6));
                         let preview_text = format!("{line_number:>5} {source_text}");
-                        let syntax_styles = preview_highlighter
-                            .as_mut()
-                            .and_then(|highlighter| {
-                                highlighter.line_styles(&preview_texts, preview_index)
-                            });
+                        let syntax_styles = preview_highlighter.as_mut().and_then(|highlighter| {
+                            highlighter.line_styles(&preview_texts, preview_index)
+                        });
                         let mut styles = vec![fg(c(DIM)).bg(c(LINE)); 6];
                         styles.extend(source_text.chars().enumerate().map(|(index, _)| {
                             syntax_styles
@@ -1382,9 +1434,7 @@ fn render_prompt_results_popup(
                             vec![(
                                 0,
                                 preview_text.chars().count(),
-                                Style::default().bg(
-                                    menu_selected_style().bg.unwrap_or(c(LINE)),
-                                ),
+                                Style::default().bg(menu_selected_style().bg.unwrap_or(c(LINE))),
                             )]
                         } else {
                             Vec::new()
@@ -1419,8 +1469,12 @@ fn render_commit_editor_popup(
         return None;
     }
 
-    let width = (area.width as usize * 8 / 10).clamp(24, 100).min(area.width as usize) as u16;
-    let height = (area.height as usize * 5 / 8).clamp(7, 16).min(area.height as usize) as u16;
+    let width = (area.width as usize * 8 / 10)
+        .clamp(24, 100)
+        .min(area.width as usize) as u16;
+    let height = (area.height as usize * 5 / 8)
+        .clamp(7, 16)
+        .min(area.height as usize) as u16;
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + area.height.saturating_sub(height) / 2;
     let rect = Rect::new(x, y, width, height);
@@ -1431,12 +1485,18 @@ fn render_commit_editor_popup(
     let inner_width = width.saturating_sub(2) as usize;
 
     buffer.set_string(x, y, format!("┌{}┐", "─".repeat(inner_width)), border_style);
-    let title = if commit.amend { " Amend commit " } else { " Commit message " };
+    let title = if commit.amend {
+        " Amend commit "
+    } else {
+        " Commit message "
+    };
     let title_x = x + 2;
     buffer.set_string(title_x, y, title, border_style.add_modifier(Modifier::BOLD));
 
     let text_lines: Vec<&str> = commit.text.split('\n').collect();
-    let cursor_line = commit.text[..commit.cursor.min(commit.text.len())].matches('\n').count();
+    let cursor_line = commit.text[..commit.cursor.min(commit.text.len())]
+        .matches('\n')
+        .count();
     let row_count = height.saturating_sub(3) as usize;
     let top = if cursor_line >= row_count {
         cursor_line - row_count + 1
@@ -1455,7 +1515,12 @@ fn render_commit_editor_popup(
     }
 
     let footer = " C-c C-c / M-RET commit   C-g cancel ";
-    buffer.set_string(x, y + height - 2, format!("├{}┤", "─".repeat(inner_width)), border_style);
+    buffer.set_string(
+        x,
+        y + height - 2,
+        format!("├{}┤", "─".repeat(inner_width)),
+        border_style,
+    );
     buffer.set_string(x + 1, y + height - 1, " ".repeat(inner_width), body_style);
     buffer.set_string(
         x + 1,
@@ -1485,9 +1550,13 @@ fn render_lsp_float(buffer: &mut ratatui::buffer::Buffer, area: Rect, lines: &[S
         return;
     }
     let max_width = area.width.saturating_sub(4).min(76) as usize;
-    let content_width = lines.iter()
+    let content_width = lines
+        .iter()
         .map(|line| unicode_width::UnicodeWidthStr::width(line.as_str()))
-        .max().unwrap_or(1).min(max_width.saturating_sub(4)).max(1);
+        .max()
+        .unwrap_or(1)
+        .min(max_width.saturating_sub(4))
+        .max(1);
     let width = (content_width + 4).min(area.width as usize) as u16;
     let max_height = area.height.saturating_sub(2);
     let content_rows = lines
@@ -1511,10 +1580,12 @@ fn render_lsp_float(buffer: &mut ratatui::buffer::Buffer, area: Rect, lines: &[S
     Paragraph::new(lines.join("\n"))
         .wrap(Wrap { trim: false })
         .style(Style::default().fg(c(FG)).bg(Color::DarkGray))
-        .block(Block::default()
-            .title(" LSP Diagnostics ")
-            .borders(Borders::ALL)
-            .border_style(fg(c(INFO))))
+        .block(
+            Block::default()
+                .title(" LSP Diagnostics ")
+                .borders(Borders::ALL)
+                .border_style(fg(c(INFO))),
+        )
         .render(rect, buffer);
 }
 
@@ -1604,12 +1675,7 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
     // Draw vertical separators.
     for &(separator_x, separator_y, separator_height) in &separators {
         for row in 0..separator_height {
-            frame_buffer.set_string(
-                separator_x,
-                separator_y + row,
-                "│",
-                fg(c(DIM)),
-            );
+            frame_buffer.set_string(separator_x, separator_y + row, "│", fg(c(DIM)));
         }
     }
 
@@ -1661,13 +1727,7 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
         && !editor.completion.items.is_empty()
     {
         if let Some(position) = cursor {
-            render_completion_popup(
-                frame_buffer,
-                area,
-                echo_y,
-                position,
-                &editor.completion,
-            );
+            render_completion_popup(frame_buffer, area, echo_y, position, &editor.completion);
         }
     }
 
@@ -1703,14 +1763,10 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
                     .take(prompt.cur)
                     .map(|c| c.width().unwrap_or(1))
                     .sum();
-                cursor = Some((
-                    (label_width + input_width).min(width - 1) as u16,
-                    echo_y,
-                ));
+                cursor = Some(((label_width + input_width).min(width - 1) as u16, echo_y));
             }
 
-            let mut x =
-                unicode_width::UnicodeWidthStr::width(head.as_str()) + 2;
+            let mut x = unicode_width::UnicodeWidthStr::width(head.as_str()) + 2;
 
             let items: &Vec<String> = if !prompt.hint.is_empty() {
                 &prompt.hint
@@ -1720,16 +1776,10 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
 
             if x < width && !popup_prompt {
                 for (index, item) in items.iter().enumerate() {
-                    let item_width =
-                        unicode_width::UnicodeWidthStr::width(item.as_str());
+                    let item_width = unicode_width::UnicodeWidthStr::width(item.as_str());
 
                     if x + item_width + 3 > width {
-                        frame_buffer.set_string(
-                            x as u16,
-                            echo_y,
-                            "…",
-                            fg(c(DIM)),
-                        );
+                        frame_buffer.set_string(x as u16, echo_y, "…", fg(c(DIM)));
                         break;
                     }
 
@@ -1782,11 +1832,7 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
             frame_buffer.set_string(
                 0,
                 echo_y,
-                yes_no
-                    .q
-                    .chars()
-                    .take(width)
-                    .collect::<String>(),
+                yes_no.q.chars().take(width).collect::<String>(),
                 bold(),
             );
         }
@@ -1927,13 +1973,7 @@ mod tests {
         let area = Rect::new(0, 0, 20, 12);
         let mut frame = ratatui::buffer::Buffer::empty(area);
 
-        render_completion_popup(
-            &mut frame,
-            area,
-            11,
-            (2, 2),
-            &editor.completion,
-        );
+        render_completion_popup(&mut frame, area, 11, (2, 2), &editor.completion);
 
         assert_eq!(frame[(3, 3)].symbol(), "┌");
         assert_eq!(frame[(6, 8)].symbol(), "i");
@@ -1956,7 +1996,11 @@ mod tests {
         assert_eq!(frame[(6, 2)].symbol(), "┌");
         assert_eq!(frame[(6, 7)].symbol(), "└");
         assert!(frame.content().iter().any(|cell| cell.symbol() == "┌"));
-        let rendered = frame.content().iter().map(|cell| cell.symbol()).collect::<String>();
+        let rendered = frame
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
         assert!(rendered.contains("Find file: main"));
         assert!(rendered.contains("src/main.rs"));
 
@@ -2012,10 +2056,7 @@ mod tests {
         assert_eq!(frame[(8, 18)].symbol(), "└");
         assert_eq!(frame[(11, 6)].symbol(), "s");
         assert_eq!(frame[(34, 6)].symbol(), "s");
-        assert_eq!(
-            frame[(34, 12)].style().bg,
-            menu_selected_style().bg
-        );
+        assert_eq!(frame[(34, 12)].style().bg, menu_selected_style().bg);
         assert_ne!(frame[(40, 12)].style().fg, frame[(34, 12)].style().fg);
     }
 
@@ -2135,22 +2176,26 @@ mod tests {
 
     #[test]
     fn git_status_emphasizes_staged_and_worktree_states() {
-        let staged_meta = LineMeta::File { path: "src/main.rs".into(), staged: true };
-        let staged = special_styles(BufKind::GitStatus, "  A  src/main.rs", Some(&staged_meta)).unwrap();
+        let staged_meta = LineMeta::File {
+            path: "src/main.rs".into(),
+            staged: true,
+        };
+        let staged =
+            special_styles(BufKind::GitStatus, "  A  src/main.rs", Some(&staged_meta)).unwrap();
         assert_eq!(staged[2].fg, Some(git_staged_color()));
         assert!(staged[2].add_modifier.contains(Modifier::BOLD));
 
-        let unstaged_meta = LineMeta::File { path: "src/main.rs".into(), staged: false };
-        let unstaged = special_styles(BufKind::GitStatus, "  M  src/main.rs", Some(&unstaged_meta)).unwrap();
+        let unstaged_meta = LineMeta::File {
+            path: "src/main.rs".into(),
+            staged: false,
+        };
+        let unstaged =
+            special_styles(BufKind::GitStatus, "  M  src/main.rs", Some(&unstaged_meta)).unwrap();
         assert_eq!(unstaged[2].fg, Some(git_unstaged_color()));
         assert!(unstaged[2].add_modifier.contains(Modifier::BOLD));
 
-        let untracked = special_styles(
-            BufKind::GitStatus,
-            "  ?  new-file.rs",
-            Some(&unstaged_meta),
-        )
-        .unwrap();
+        let untracked =
+            special_styles(BufKind::GitStatus, "  ?  new-file.rs", Some(&unstaged_meta)).unwrap();
         assert_eq!(untracked[2].fg, Some(git_untracked_color()));
         assert!(untracked[2].add_modifier.contains(Modifier::BOLD));
 
@@ -2213,7 +2258,11 @@ mod tests {
             assert_eq!(git_unstaged_color(), Color::Red);
             assert_eq!(git_untracked_color(), Color::Red);
             let summary_start = line.find("Fix rendering").unwrap();
-            assert!(commit_styles[summary_start].add_modifier.contains(Modifier::BOLD));
+            assert!(
+                commit_styles[summary_start]
+                    .add_modifier
+                    .contains(Modifier::BOLD)
+            );
         }
     }
 

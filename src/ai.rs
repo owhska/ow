@@ -100,10 +100,7 @@ pub fn load_config() -> Result<AiConfig, String> {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     Ok(AiConfig::default())
                 }
-                Err(error) => Err(format!(
-                    "Could not read {}: {error}",
-                    legacy_path.display()
-                )),
+                Err(error) => Err(format!("Could not read {}: {error}", legacy_path.display())),
             }
         }
         Err(error) => Err(format!("Could not read {}: {error}", path.display())),

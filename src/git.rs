@@ -1,7 +1,7 @@
 //! Built-in git support on top of libgit2 (no `git` binary required).
 use git2::{
-    build::CheckoutBuilder, Cred, DiffFormat, DiffOptions, ErrorCode, FetchOptions, ObjectType,
-    Patch, PushOptions, RemoteCallbacks, Repository, Sort, StatusOptions,
+    Cred, DiffFormat, DiffOptions, ErrorCode, FetchOptions, ObjectType, Patch, PushOptions,
+    RemoteCallbacks, Repository, Sort, StatusOptions, build::CheckoutBuilder,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -39,11 +39,21 @@ pub struct Info {
 pub fn branch_name(repo: &Repository) -> String {
     match repo.head() {
         Ok(h) if h.is_branch() => h.shorthand().unwrap_or("?").to_string(),
-        Ok(h) => format!("({})", h.target().map(|o| o.to_string()[..7].to_string()).unwrap_or_default()),
+        Ok(h) => format!(
+            "({})",
+            h.target()
+                .map(|o| o.to_string()[..7].to_string())
+                .unwrap_or_default()
+        ),
         Err(_) => repo
             .find_reference("HEAD")
             .ok()
-            .and_then(|r| r.symbolic_target().ok().flatten().map(|s| s.trim_start_matches("refs/heads/").to_string()))
+            .and_then(|r| {
+                r.symbolic_target()
+                    .ok()
+                    .flatten()
+                    .map(|s| s.trim_start_matches("refs/heads/").to_string())
+            })
             .unwrap_or_else(|| "?".into()),
     }
 }
@@ -59,9 +69,14 @@ pub fn ahead_behind(repo: &Repository) -> (usize, usize) {
 }
 
 pub fn info(repo: &Repository) -> Info {
-    let mut i = Info { branch: branch_name(repo), ..Default::default() };
+    let mut i = Info {
+        branch: branch_name(repo),
+        ..Default::default()
+    };
     let mut o = StatusOptions::new();
-    o.include_untracked(true).include_ignored(false).recurse_untracked_dirs(false);
+    o.include_untracked(true)
+        .include_ignored(false)
+        .recurse_untracked_dirs(false);
     if let Ok(st) = repo.statuses(Some(&mut o)) {
         for e in st.iter() {
             let s = e.status();
@@ -75,7 +90,10 @@ pub fn info(repo: &Repository) -> Info {
                 i.staged += 1;
             }
             if s.intersects(
-                git2::Status::WT_MODIFIED | git2::Status::WT_DELETED | git2::Status::WT_RENAMED | git2::Status::WT_TYPECHANGE,
+                git2::Status::WT_MODIFIED
+                    | git2::Status::WT_DELETED
+                    | git2::Status::WT_RENAMED
+                    | git2::Status::WT_TYPECHANGE,
             ) {
                 i.modified += 1;
             }
@@ -99,7 +117,10 @@ pub struct Entry {
 
 pub fn entries(repo: &Repository) -> Res<Vec<Entry>> {
     let mut o = StatusOptions::new();
-    o.include_untracked(true).include_ignored(false).recurse_untracked_dirs(true).renames_head_to_index(true);
+    o.include_untracked(true)
+        .include_ignored(false)
+        .recurse_untracked_dirs(true)
+        .renames_head_to_index(true);
     let st = repo.statuses(Some(&mut o))?;
     let mut v = Vec::new();
     for e in st.iter() {
@@ -134,7 +155,11 @@ pub fn entries(repo: &Repository) -> Res<Vec<Entry>> {
             None
         };
         if index.is_some() || wt.is_some() {
-            v.push(Entry { path: p.to_string(), index, wt });
+            v.push(Entry {
+                path: p.to_string(),
+                index,
+                wt,
+            });
         }
     }
     Ok(v)
@@ -142,7 +167,10 @@ pub fn entries(repo: &Repository) -> Res<Vec<Entry>> {
 
 pub fn stage(repo: &Repository, rel: &str) -> Res<()> {
     let mut idx = repo.index()?;
-    let full = repo.workdir().ok_or_else(|| git2::Error::from_str("bare repository"))?.join(rel);
+    let full = repo
+        .workdir()
+        .ok_or_else(|| git2::Error::from_str("bare repository"))?
+        .join(rel);
     if full.exists() {
         idx.add_path(Path::new(rel))?;
     } else {
@@ -173,9 +201,11 @@ pub fn stage_all(repo: &Repository) -> Res<()> {
 }
 
 pub fn commit(repo: &Repository, msg: &str, amend: bool) -> Res<String> {
-    let sig = repo
-        .signature()
-        .map_err(|_| git2::Error::from_str("user.name / user.email not configured (git config --global user.name ...)"))?;
+    let sig = repo.signature().map_err(|_| {
+        git2::Error::from_str(
+            "user.name / user.email not configured (git config --global user.name ...)",
+        )
+    })?;
     let mut idx = repo.index()?;
     let tree_id = idx.write_tree()?;
     let tree = repo.find_tree(tree_id)?;
@@ -187,7 +217,9 @@ pub fn commit(repo: &Repository, msg: &str, amend: bool) -> Res<String> {
     }
     if let Some(h) = &head {
         if h.tree_id() == tree_id {
-            return Err(git2::Error::from_str("nothing to commit (no staged changes)"));
+            return Err(git2::Error::from_str(
+                "nothing to commit (no staged changes)",
+            ));
         }
     }
     let parents: Vec<&git2::Commit> = head.iter().collect();
@@ -257,7 +289,12 @@ pub fn fmt_date(t: git2::Time) -> String {
 pub fn fmt_datetime(t: git2::Time) -> String {
     let (y, m, d, hh, mm) = civil(t.seconds() + t.offset_minutes() as i64 * 60);
     let off = t.offset_minutes();
-    format!("{y:04}-{m:02}-{d:02} {hh:02}:{mm:02} {}{:02}{:02}", if off < 0 { '-' } else { '+' }, off.abs() / 60, off.abs() % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02} {hh:02}:{mm:02} {}{:02}{:02}",
+        if off < 0 { '-' } else { '+' },
+        off.abs() / 60,
+        off.abs() % 60
+    )
 }
 
 pub fn ago(secs: i64, now: i64) -> String {
@@ -316,7 +353,11 @@ pub fn show(repo: &Repository, id: &str) -> Res<String> {
     let c = obj.peel_to_commit()?;
     let mut s = String::new();
     s.push_str(&format!("commit {}\n", c.id()));
-    s.push_str(&format!("Author: {} <{}>\n", c.author().name().unwrap_or("?"), c.author().email().unwrap_or("?")));
+    s.push_str(&format!(
+        "Author: {} <{}>\n",
+        c.author().name().unwrap_or("?"),
+        c.author().email().unwrap_or("?")
+    ));
     s.push_str(&format!("Date:   {}\n\n", fmt_datetime(c.time())));
     for l in c.message().unwrap_or("").lines() {
         s.push_str("    ");
@@ -328,7 +369,12 @@ pub fn show(repo: &Repository, id: &str) -> Res<String> {
     let parent = c.parent(0).ok().and_then(|p| p.tree().ok());
     let d = repo.diff_tree_to_tree(parent.as_ref(), Some(&tree), None)?;
     let stats = d.stats()?;
-    s.push_str(&format!(" {} files changed, {} insertions(+), {} deletions(-)\n\n", stats.files_changed(), stats.insertions(), stats.deletions()));
+    s.push_str(&format!(
+        " {} files changed, {} insertions(+), {} deletions(-)\n\n",
+        stats.files_changed(),
+        stats.insertions(),
+        stats.deletions()
+    ));
     s.push_str(&diff_to_string(&d));
     Ok(s)
 }
@@ -339,8 +385,14 @@ pub fn blame(repo: &Repository, rel: &str) -> Res<Vec<String>> {
     for h in b.iter() {
         let start = h.final_start_line().saturating_sub(1);
         let id = h.final_commit_id();
-        let author = h.final_signature().and_then(|s| s.name().ok().map(String::from)).unwrap_or_else(|| "?".into());
-        let date = repo.find_commit(id).map(|c| fmt_date(c.time())).unwrap_or_default();
+        let author = h
+            .final_signature()
+            .and_then(|s| s.name().ok().map(String::from))
+            .unwrap_or_else(|| "?".into());
+        let date = repo
+            .find_commit(id)
+            .map(|c| fmt_date(c.time()))
+            .unwrap_or_default();
         let label = format!("{:.7} {:<14.14} {}", id, author, date);
         for k in 0..h.lines_in_hunk() {
             if lines.len() <= start + k {
@@ -373,10 +425,21 @@ pub fn line_marks(repo: &Repository, rel: &str, text: &[u8], n_lines: usize) -> 
     };
     let mut o = DiffOptions::new();
     o.context_lines(0);
-    let patch = Patch::from_blob_and_buffer(&blob, Some(Path::new(rel)), text, Some(Path::new(rel)), Some(&mut o)).ok()?;
+    let patch = Patch::from_blob_and_buffer(
+        &blob,
+        Some(Path::new(rel)),
+        text,
+        Some(Path::new(rel)),
+        Some(&mut o),
+    )
+    .ok()?;
     for i in 0..patch.num_hunks() {
         let Ok((h, _)) = patch.hunk(i) else { continue };
-        let (ns, nl, ol) = (h.new_start() as usize, h.new_lines() as usize, h.old_lines());
+        let (ns, nl, ol) = (
+            h.new_start() as usize,
+            h.new_lines() as usize,
+            h.old_lines(),
+        );
         if nl == 0 {
             let idx = ns.saturating_sub(1).min(n_lines.saturating_sub(1));
             if marks[idx] == 0 {
@@ -420,7 +483,9 @@ pub fn checkout(repo: &Repository, spec: &str) -> Res<String> {
         Ok(x) => x,
         Err(e) if e.code() == ErrorCode::NotFound => {
             // "origin/foo" style remote branch -> create local tracking branch
-            return Err(git2::Error::from_str(&format!("unknown branch or revision '{name}'")));
+            return Err(git2::Error::from_str(&format!(
+                "unknown branch or revision '{name}'"
+            )));
         }
         Err(e) => return Err(e),
     };
@@ -428,15 +493,27 @@ pub fn checkout(repo: &Repository, spec: &str) -> Res<String> {
     match reference {
         Some(r) if r.is_branch() => repo.set_head(r.name()?)?,
         Some(r) if r.is_remote() => {
-            let short = r.shorthand().unwrap_or("").split_once('/').map(|x| x.1.to_string()).unwrap_or_default();
+            let short = r
+                .shorthand()
+                .unwrap_or("")
+                .split_once('/')
+                .map(|x| x.1.to_string())
+                .unwrap_or_default();
             let c = obj.peel_to_commit()?;
             let b = repo.branch(&short, &c, false)?;
             repo.set_head(b.get().name().unwrap_or(""))?;
-            return Ok(format!("Switched to new branch '{short}' (from {})", r.shorthand().unwrap_or("")));
+            return Ok(format!(
+                "Switched to new branch '{short}' (from {})",
+                r.shorthand().unwrap_or("")
+            ));
         }
         _ => repo.set_head_detached(obj.id())?,
     }
-    Ok(if created { format!("Created and switched to '{name}'") } else { format!("Switched to '{name}'") })
+    Ok(if created {
+        format!("Created and switched to '{name}'")
+    } else {
+        format!("Switched to '{name}'")
+    })
 }
 
 pub fn restore_file(repo: &Repository, rel: &str) -> Res<()> {
@@ -451,7 +528,9 @@ fn callbacks<'a>() -> RemoteCallbacks<'a> {
     cb.credentials(move |url, user, allowed| {
         tries += 1;
         if tries > 4 {
-            return Err(git2::Error::from_str("authentication failed (ssh-agent / credential helper)"));
+            return Err(git2::Error::from_str(
+                "authentication failed (ssh-agent / credential helper)",
+            ));
         }
         if allowed.contains(git2::CredentialType::SSH_KEY) {
             return Cred::ssh_key_from_agent(user.unwrap_or("git"));
@@ -493,9 +572,7 @@ pub fn push(repo: &Repository) -> Res<String> {
     let spec = format!("refs/heads/{branch}:refs/heads/{branch}");
     match remote.push(&[spec], Some(&mut po)) {
         Ok(()) => Ok(format!("Pushed {branch} to {remote_name}")),
-        Err(error) if needs_system_git(&error) => {
-            push_with_git(repo, &remote_name, &branch)
-        }
+        Err(error) if needs_system_git(&error) => push_with_git(repo, &remote_name, &branch),
         Err(error) => Err(error),
     }
 }
@@ -517,9 +594,7 @@ fn run_system_git(repo: &Repository, args: &[&str]) -> Res<()> {
         .arg(root)
         .args(args)
         .output()
-        .map_err(|error| {
-            git2::Error::from_str(&format!("could not start system git: {error}"))
-        })?;
+        .map_err(|error| git2::Error::from_str(&format!("could not start system git: {error}")))?;
 
     if output.status.success() {
         return Ok(());
@@ -560,11 +635,14 @@ pub fn pull(repo: &Repository) -> Res<String> {
         let refname = format!("refs/heads/{branch}");
         let obj = repo.find_object(fc.id(), None)?;
         repo.checkout_tree(&obj, Some(CheckoutBuilder::new().safe()))?;
-        repo.find_reference(&refname)?.set_target(fc.id(), "mg: fast-forward")?;
+        repo.find_reference(&refname)?
+            .set_target(fc.id(), "mg: fast-forward")?;
         repo.set_head(&refname)?;
         return Ok(format!("Fast-forwarded {branch} to {:.7}", fc.id()));
     }
-    Err(git2::Error::from_str("not a fast-forward: merge or rebase needed (use a shell for that)"))
+    Err(git2::Error::from_str(
+        "not a fast-forward: merge or rebase needed (use a shell for that)",
+    ))
 }
 
 // ---------------------------------------------------------------- project
@@ -578,7 +656,9 @@ pub fn project_files(repo: &Repository) -> Vec<String> {
         }
     }
     let mut o = StatusOptions::new();
-    o.include_untracked(true).include_ignored(false).recurse_untracked_dirs(true);
+    o.include_untracked(true)
+        .include_ignored(false)
+        .recurse_untracked_dirs(true);
     if let Ok(st) = repo.statuses(Some(&mut o)) {
         for e in st.iter() {
             if e.status().contains(git2::Status::WT_NEW) {
@@ -599,7 +679,9 @@ pub fn walk_files(root: &Path, limit: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(d) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             if name.starts_with('.') || name == "target" || name == "node_modules" {
@@ -661,7 +743,11 @@ mod tests {
         let d = diff(&repo, DiffKind::Unstaged, None).unwrap();
         assert!(d.contains("+four"), "{d}");
         stage(&repo, "a.txt").unwrap();
-        assert!(diff(&repo, DiffKind::Staged, None).unwrap().contains("+four"));
+        assert!(
+            diff(&repo, DiffKind::Staged, None)
+                .unwrap()
+                .contains("+four")
+        );
         commit(&repo, "second\n\nbody", false).unwrap();
 
         let l = log(&repo, None, 10).unwrap();
@@ -684,7 +770,10 @@ mod tests {
         // restore
         std::fs::write(dir.join("a.txt"), "junk\n").unwrap();
         restore_file(&repo, "a.txt").unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\ntwo\nthree\nfour\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "one\ntwo\nthree\nfour\n"
+        );
 
         assert_eq!(project_files(&repo), vec!["a.txt"]);
         assert_eq!(rel_path(&repo, &dir.join("a.txt")).unwrap(), "a.txt");
@@ -711,9 +800,11 @@ mod tests {
         push_with_git(&repo, "origin", &branch).unwrap();
         fetch_with_git(&repo, "origin", &branch).unwrap();
 
-        assert!(remote_repo
-            .find_reference(&format!("refs/heads/{branch}"))
-            .is_ok());
+        assert!(
+            remote_repo
+                .find_reference(&format!("refs/heads/{branch}"))
+                .is_ok()
+        );
         assert!(repo.find_reference("FETCH_HEAD").is_ok());
         std::fs::remove_dir_all(dir).ok();
         std::fs::remove_dir_all(remote_dir).ok();

@@ -39,7 +39,16 @@ fn keys(e: &mut Editor, seq: &str) {
             || k.starts_with("M-")
             || matches!(
                 k,
-                "RET" | "DEL" | "TAB" | "S-TAB" | "SPC" | "ESC" | "<left>" | "<right>" | "<up>" | "<down>"
+                "RET"
+                    | "DEL"
+                    | "TAB"
+                    | "S-TAB"
+                    | "SPC"
+                    | "ESC"
+                    | "<left>"
+                    | "<right>"
+                    | "<up>"
+                    | "<down>"
             );
         if named {
             e.on_key(ev(k));
@@ -83,18 +92,18 @@ fn insert_completion_uses_project_source_files() {
     let dir = tmpdir("project-completion");
     let current = dir.join("main.rs");
     std::fs::write(&current, "").unwrap();
-    std::fs::write(
-        dir.join("helpers.rs"),
-        "fn project_context_helper() {}\n",
-    )
-    .unwrap();
+    std::fs::write(dir.join("helpers.rs"), "fn project_context_helper() {}\n").unwrap();
 
     let mut e = editor_in(&dir);
     let index = e.open_path(&current).unwrap();
     e.switch_to(index);
     keys(&mut e, "project_con");
 
-    assert!(e.completion.items.contains(&"project_context_helper".to_string()));
+    assert!(
+        e.completion
+            .items
+            .contains(&"project_context_helper".to_string())
+    );
     keys(&mut e, "RET");
     assert_eq!(e.buf().lines, vec!["project_con", ""]);
 }
@@ -187,7 +196,8 @@ fn insert_completion_can_choose_another_local_suggestion() {
     let dir = tmpdir("local-completion");
     let mut e = editor_in(&dir);
     e.buf_mut().kind = BufKind::File;
-    e.buf_mut().set_text("project_context_candy project_context_donut\n\n");
+    e.buf_mut()
+        .set_text("project_context_candy project_context_donut\n\n");
     e.buf_mut().cursor = Pos::new(1, 0);
     keys(&mut e, "project_con");
     keys(&mut e, "TAB");
@@ -416,11 +426,12 @@ fn workspace_roots_and_git_logs_are_independent_per_window() {
     ));
     keys(&mut e, "RET");
     keys(&mut e, "SPC g l");
-    assert!(e
-        .buf()
-        .lines
-        .iter()
-        .any(|line| line.contains("first-project-commit")));
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|line| line.contains("first-project-commit"))
+    );
 
     e.set_active_window(second_window);
     e.start_prompt(Prompt::new(
@@ -430,11 +441,12 @@ fn workspace_roots_and_git_logs_are_independent_per_window() {
     ));
     keys(&mut e, "RET");
     keys(&mut e, "SPC g l");
-    assert!(e
-        .buf()
-        .lines
-        .iter()
-        .any(|line| line.contains("second-project-commit")));
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|line| line.contains("second-project-commit"))
+    );
 
     let log_buffers: Vec<_> = e
         .bufs
@@ -444,20 +456,27 @@ fn workspace_roots_and_git_logs_are_independent_per_window() {
     assert_eq!(log_buffers.len(), 2);
     assert!(log_buffers.iter().any(|buffer| {
         buffer.name.contains(first.to_string_lossy().as_ref())
-            && buffer.lines.iter().any(|line| line.contains("first-project-commit"))
+            && buffer
+                .lines
+                .iter()
+                .any(|line| line.contains("first-project-commit"))
     }));
     assert!(log_buffers.iter().any(|buffer| {
         buffer.name.contains(second.to_string_lossy().as_ref())
-            && buffer.lines.iter().any(|line| line.contains("second-project-commit"))
+            && buffer
+                .lines
+                .iter()
+                .any(|line| line.contains("second-project-commit"))
     }));
 
     e.set_active_window(first_window);
     assert_eq!(e.workspace_root(), first);
-    assert!(e
-        .buf()
-        .lines
-        .iter()
-        .any(|line| line.contains("first-project-commit")));
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|line| line.contains("first-project-commit"))
+    );
     std::fs::remove_dir_all(first).ok();
     std::fs::remove_dir_all(second).ok();
 }
@@ -609,7 +628,10 @@ fn file_roundtrip_and_comment_toggle() {
     keys(&mut e, "M-;");
     assert_eq!(e.buf().lines[0], "x = 1");
     keys(&mut e, "M-; C-x C-s");
-    assert_eq!(std::fs::read_to_string(dir.join("a.py")).unwrap(), "# x = 1\ny = 2\n");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.py")).unwrap(),
+        "# x = 1\ny = 2\n"
+    );
     assert!(!e.buf().modified);
     std::fs::remove_dir_all(dir).ok();
 }
@@ -621,22 +643,30 @@ fn read_only_special_buffer() {
     keys(&mut e, "C-h b");
     assert_eq!(e.buf().kind, BufKind::Help);
     assert!(e.buf().lines.iter().any(|line| line == "SQL QUERY BUFFER"));
-    assert!(e
-        .buf()
-        .lines
-        .iter()
-        .any(|line| line.contains("SQL keyword and database-table completions")));
-    assert!(e.buf().lines.iter().any(|line| line == "HTTP REQUEST BUFFER"));
-    assert!(e
-        .buf()
-        .lines
-        .iter()
-        .any(|line| line.contains("M-x http-stop")));
-    assert!(e
-        .buf()
-        .lines
-        .iter()
-        .any(|line| line.contains("in-memory Bearer token")));
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|line| line.contains("SQL keyword and database-table completions"))
+    );
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|line| line == "HTTP REQUEST BUFFER")
+    );
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|line| line.contains("M-x http-stop"))
+    );
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|line| line.contains("in-memory Bearer token"))
+    );
     let before = e.buf().lines.clone();
     keys(&mut e, "x");
     assert_eq!(e.buf().lines, before);
@@ -649,7 +679,13 @@ fn read_only_special_buffer() {
 fn project_grep_preview_includes_twelve_lines_before_and_after_match() {
     let dir = tmpdir("grep-preview-context");
     let contents = (0..30)
-        .map(|line| if line == 15 { "targetmarker" } else { "context" })
+        .map(|line| {
+            if line == 15 {
+                "targetmarker"
+            } else {
+                "context"
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n");
     std::fs::write(dir.join("context.txt"), contents).unwrap();
@@ -683,13 +719,29 @@ fn git_status_supports_popup_and_one_line_commits() {
     keys(&mut e, "C-x g");
     keys(&mut e, "s");
     keys(&mut e, "m one-line RET");
-    assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().summary().unwrap(), Some("one-line"));
+    assert_eq!(
+        repo.head()
+            .unwrap()
+            .peel_to_commit()
+            .unwrap()
+            .summary()
+            .unwrap(),
+        Some("one-line")
+    );
 
     std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
     keys(&mut e, "g u s");
     keys(&mut e, "c popup SPC commit M-RET");
     assert!(matches!(e.mode, Mode::Normal));
-    assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().summary().unwrap(), Some("popup commit"));
+    assert_eq!(
+        repo.head()
+            .unwrap()
+            .peel_to_commit()
+            .unwrap()
+            .summary()
+            .unwrap(),
+        Some("popup commit")
+    );
     std::fs::remove_dir_all(dir).ok();
 }
 
@@ -709,7 +761,14 @@ fn git_workflow_through_the_editor() {
     assert_eq!(e.buf().kind, BufKind::GitStatus);
     assert!(e.buf().lines.iter().any(|l| l.contains("a.txt")));
     keys(&mut e, "s s"); // stage first file line, then the next
-    assert!(e.buf().lines.iter().any(|l| l.starts_with("Staged changes (2)")), "{:?}", e.buf().lines);
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|l| l.starts_with("Staged changes (2)")),
+        "{:?}",
+        e.buf().lines
+    );
     keys(&mut e, "c first SPC commit RET More SPC detail C-c C-c");
     let first_commit = repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(first_commit.message().unwrap(), "first commit\nMore detail");
@@ -725,9 +784,21 @@ fn git_workflow_through_the_editor() {
     assert_eq!(e.buf().cursor.line, 2);
     keys(&mut e, "C-x C-s C-x v =");
     assert_eq!(e.buf().kind, BufKind::GitDiff);
-    assert!(e.buf().lines.iter().any(|l| l == "+three"), "{:?}", e.buf().lines);
+    assert!(
+        e.buf().lines.iter().any(|l| l == "+three"),
+        "{:?}",
+        e.buf().lines
+    );
     keys(&mut e, "q C-x v a C-x v c add SPC three C-c C-c");
-    assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().summary().unwrap(), Some("add three"));
+    assert_eq!(
+        repo.head()
+            .unwrap()
+            .peel_to_commit()
+            .unwrap()
+            .summary()
+            .unwrap(),
+        Some("add three")
+    );
 
     // log + show
     keys(&mut e, "C-x v l");
@@ -745,16 +816,34 @@ fn git_workflow_through_the_editor() {
         panic!("grep results should open as a selection popup");
     };
     assert!(matches!(&prompt.kind, PKind::ProjGrepResults { .. }));
-    assert!(prompt.matches.iter().any(|result| result.starts_with("a.txt:2:")));
+    assert!(
+        prompt
+            .matches
+            .iter()
+            .any(|result| result.starts_with("a.txt:2:"))
+    );
 
     keys(&mut e, "RET");
     assert_eq!(e.buf().name, "a.txt");
     assert_eq!(e.buf().cursor.line, 1);
-    let grep_buffer = e.bufs.iter().find(|buffer| buffer.kind == BufKind::Grep).unwrap();
-    assert!(grep_buffer.lines.iter().any(|line| line.starts_with("a.txt:2:")));
+    let grep_buffer = e
+        .bufs
+        .iter()
+        .find(|buffer| buffer.kind == BufKind::Grep)
+        .unwrap();
+    assert!(
+        grep_buffer
+            .lines
+            .iter()
+            .any(|line| line.starts_with("a.txt:2:"))
+    );
     assert!(matches!(
         grep_buffer.meta.get(2),
-        Some(LineMeta::Grep { match_start: 0, match_end: 3, .. })
+        Some(LineMeta::Grep {
+            match_start: 0,
+            match_end: 3,
+            ..
+        })
     ));
     keys(&mut e, "M-g n");
     assert_eq!(e.buf().name, "a.txt");
@@ -802,11 +891,20 @@ fn restore_file_with_confirmation() {
     let mut e = editor_in(&dir);
     e.find_file("a.txt");
     keys(&mut e, "junk C-x C-s");
-    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "junkkeep\n");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+        "junkkeep\n"
+    );
     keys(&mut e, "C-x v r n"); // declined
-    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "junkkeep\n");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+        "junkkeep\n"
+    );
     keys(&mut e, "C-x v r y");
-    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "keep\n");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+        "keep\n"
+    );
     assert_eq!(e.buf().lines, vec!["keep"]);
     std::fs::remove_dir_all(dir).ok();
 }
@@ -994,7 +1092,11 @@ fn leader_t_opens_an_embedded_terminal_window() {
     assert_eq!(e.buf().kind, BufKind::Terminal);
     assert!(e.vim_pending.is_empty());
 
-    e.terminal.as_mut().unwrap().write(b"echo ow-terminal-ready\r").unwrap();
+    e.terminal
+        .as_mut()
+        .unwrap()
+        .write(b"echo ow-terminal-ready\r")
+        .unwrap();
     for _ in 0..100 {
         let terminal = e.terminal.as_mut().unwrap();
         terminal.update();
@@ -1003,7 +1105,14 @@ fn leader_t_opens_an_embedded_terminal_window() {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(e.terminal.as_ref().unwrap().screen().contents().contains("ow-terminal-ready"));
+    assert!(
+        e.terminal
+            .as_ref()
+            .unwrap()
+            .screen()
+            .contents()
+            .contains("ow-terminal-ready")
+    );
 
     keys(&mut e, "C-x o");
     assert_ne!(e.buf().kind, BufKind::Terminal);
@@ -1026,11 +1135,7 @@ fn terminal_exit_closes_its_window_and_returns_focus_to_editor() {
     assert!(e.terminal.is_some());
     keys(&mut e, "C-x o");
 
-    e.terminal
-        .as_mut()
-        .unwrap()
-        .write(b"exit\r")
-        .unwrap();
+    e.terminal.as_mut().unwrap().write(b"exit\r").unwrap();
     for _ in 0..100 {
         e.tick();
         if e.terminal.is_none() {
@@ -1195,7 +1300,6 @@ fn vim_visual_paste_replaces_selection_without_falling_through() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-
 #[test]
 fn vim_counts_operators_and_text_objects() {
     let dir = tmpdir("vim-operators");
@@ -1248,7 +1352,6 @@ fn vim_j_and_k_preserve_the_desired_column() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-
 #[test]
 fn vim_repeat_last_insert_replays_inserted_text() {
     let dir = tmpdir("vim-dot-repeat");
@@ -1271,7 +1374,6 @@ fn vim_visual_block_deletes_rectangle() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-
 #[test]
 fn vim_ctrl_n_inserts_at_all_word_occurrences() {
     let dir = tmpdir("vim-multicursor");
@@ -1282,7 +1384,6 @@ fn vim_ctrl_n_inserts_at_all_word_occurrences() {
     assert_eq!(e.vim_mode, VimMode::Normal);
     std::fs::remove_dir_all(dir).ok();
 }
-
 
 #[test]
 fn vim_insert_session_is_one_undo_step() {
@@ -1311,7 +1412,8 @@ fn vim_resolves_conflict_keeping_ours() {
     let dir = tmpdir("vim-conflict");
     let mut e = Editor::new();
     e.cwd = dir.clone();
-    e.buf_mut().set_text("start\n<<<<<<< ours\nlocal\n=======\nremote\n>>>>>>> theirs\nend");
+    e.buf_mut()
+        .set_text("start\n<<<<<<< ours\nlocal\n=======\nremote\n>>>>>>> theirs\nend");
     e.buf_mut().cursor = Pos::new(2, 0);
     keys(&mut e, "SPC g C");
     assert_eq!(e.buf().lines, vec!["start", "local", "end"]);
@@ -1377,8 +1479,12 @@ fn vim_wrapped_motions_and_screen_positions() {
     keys(&mut e, "g k");
     assert_eq!(e.buf().cursor, Pos::new(0, 8));
 
-    e.buf_mut()
-        .set_text(&(0..100).map(|line| line.to_string()).collect::<Vec<_>>().join("\n"));
+    e.buf_mut().set_text(
+        &(0..100)
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
     e.buf_mut().top = 5;
     e.buf_mut().cursor = Pos::new(20, 0);
     keys(&mut e, "M");
@@ -1394,7 +1500,8 @@ fn vim_wrapped_motions_and_screen_positions() {
 #[test]
 fn vim_declaration_jumps_use_current_file_declarations() {
     let mut e = Editor::new();
-    e.buf_mut().set_text("let target = 1;\nfn block() {\nlet target = 2;\nuse(target);\n}");
+    e.buf_mut()
+        .set_text("let target = 1;\nfn block() {\nlet target = 2;\nuse(target);\n}");
     e.buf_mut().cursor = Pos::new(3, 5);
 
     keys(&mut e, "g d");
@@ -1420,10 +1527,14 @@ fn vim_case_join_reflow_and_line_restore() {
     keys(&mut e, "g J");
     assert_eq!(e.buf().lines, vec!["one two"]);
 
-    e.buf_mut().set_text("This is a paragraph that\nshould be wrapped.");
+    e.buf_mut()
+        .set_text("This is a paragraph that\nshould be wrapped.");
     e.text_w = 16;
     keys(&mut e, "g w i p");
-    assert_eq!(e.buf().lines.join(" "), "This is a paragraph that should be wrapped.");
+    assert_eq!(
+        e.buf().lines.join(" "),
+        "This is a paragraph that should be wrapped."
+    );
 
     e.buf_mut().set_text("original");
     keys(&mut e, "A changed ESC U");
@@ -1451,12 +1562,15 @@ fn lsp_diagnostic_float_leader_binding_shows_current_line() {
     let mut e = Editor::new();
     let path = PathBuf::from("src/main.rs");
     e.buf_mut().path = Some(path.clone());
-    e.lsp_diagnostics.insert(path, vec![serde_json::json!({
-        "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":3}},
-        "severity":1,
-        "source":"rust-analyzer",
-        "message":"cannot find value"
-    })]);
+    e.lsp_diagnostics.insert(
+        path,
+        vec![serde_json::json!({
+            "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":3}},
+            "severity":1,
+            "source":"rust-analyzer",
+            "message":"cannot find value"
+        })],
+    );
 
     keys(&mut e, "SPC v d");
     assert_eq!(
@@ -1485,8 +1599,17 @@ fn describe_bindings_documents_lsp_shortcuts() {
     keys(&mut e, "C-h b");
 
     let help = e.buf().text();
-    for binding in ["SPC v w w", "SPC v c a", "SPC v r r", "SPC v r n", "]d / d["] {
-        assert!(help.contains(binding), "missing {binding} in describe-bindings");
+    for binding in [
+        "SPC v w w",
+        "SPC v c a",
+        "SPC v r r",
+        "SPC v r n",
+        "]d / d[",
+    ] {
+        assert!(
+            help.contains(binding),
+            "missing {binding} in describe-bindings"
+        );
     }
     assert!(help.contains("~/.config/ow/lsp"));
 }
@@ -1516,8 +1639,22 @@ fn lsp_manager_and_normal_mode_requests_are_available_without_server() {
     let Mode::Prompt(prompt) = &e.mode else {
         panic!("LSP server picker should open");
     };
-    assert!(prompt.choices.as_ref().unwrap().iter().any(|choice| choice.contains("rust-analyzer")));
-    assert!(prompt.choices.as_ref().unwrap().iter().any(|choice| choice.contains("vtsls")));
+    assert!(
+        prompt
+            .choices
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|choice| choice.contains("rust-analyzer"))
+    );
+    assert!(
+        prompt
+            .choices
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|choice| choice.contains("vtsls"))
+    );
 
     e.mode = Mode::Normal;
     keys(&mut e, "K");
@@ -1530,7 +1667,12 @@ fn lsp_manager_and_normal_mode_requests_are_available_without_server() {
 fn vim_control_f_and_b_scroll_half_a_page() {
     let mut e = Editor::new();
     e.text_h = 20;
-    e.buf_mut().set_text(&(0..100).map(|line| line.to_string()).collect::<Vec<_>>().join("\n"));
+    e.buf_mut().set_text(
+        &(0..100)
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
     e.buf_mut().cursor = Pos::new(10, 0);
 
     keys(&mut e, "C-f");
@@ -1544,7 +1686,8 @@ fn merge_resolver_copies_incoming_change_and_applies_result() {
     let dir = tmpdir("merge-resolver");
     let mut e = Editor::new();
     e.cwd = dir.clone();
-    e.buf_mut().set_text("start\n<<<<<<< ours\nlocal\n=======\nremote\n>>>>>>> theirs\nend");
+    e.buf_mut()
+        .set_text("start\n<<<<<<< ours\nlocal\n=======\nremote\n>>>>>>> theirs\nend");
     e.buf_mut().cursor = Pos::new(2, 0);
 
     keys(&mut e, "SPC g m");
@@ -1558,14 +1701,16 @@ fn merge_resolver_copies_incoming_change_and_applies_result() {
             .buf_idx,
         e.cur
     );
-    assert!(e
-        .bufs
-        .iter()
-        .any(|buffer| buffer.name == "*merge ours 2*" && buffer.read_only));
-    assert!(e
-        .bufs
-        .iter()
-        .any(|buffer| buffer.name == "*merge incoming 2*" && buffer.read_only));
+    assert!(
+        e.bufs
+            .iter()
+            .any(|buffer| buffer.name == "*merge ours 2*" && buffer.read_only)
+    );
+    assert!(
+        e.bufs
+            .iter()
+            .any(|buffer| buffer.name == "*merge incoming 2*" && buffer.read_only)
+    );
     keys(&mut e, "2 iX ESC RET");
 
     assert_eq!(e.bufs[0].lines, vec!["start", "Xremote", "end"]);
@@ -1579,14 +1724,21 @@ fn merge_resolver_cancel_preserves_original_conflict() {
     let dir = tmpdir("merge-resolver-cancel");
     let mut e = Editor::new();
     e.cwd = dir.clone();
-    e.buf_mut().set_text("<<<<<<< ours\nlocal\n=======\nremote\n>>>>>>> theirs");
+    e.buf_mut()
+        .set_text("<<<<<<< ours\nlocal\n=======\nremote\n>>>>>>> theirs");
 
     keys(&mut e, "SPC g m");
     keys(&mut e, "q");
 
     assert_eq!(
         e.bufs[0].lines,
-        vec!["<<<<<<< ours", "local", "=======", "remote", ">>>>>>> theirs"]
+        vec![
+            "<<<<<<< ours",
+            "local",
+            "=======",
+            "remote",
+            ">>>>>>> theirs"
+        ]
     );
     assert_eq!(e.windows.len(), 1);
     assert_eq!(e.bufs.len(), 1);
@@ -1625,7 +1777,10 @@ fn vim_leader_f_matches_project_find_file() {
     e.open_path(&dir.join("alpha.txt")).unwrap();
     e.vim_mode = VimMode::Normal;
     keys(&mut e, "SPC f");
-    assert!(matches!(e.mode, Mode::Prompt(_)), "SPC f did not open the prompt");
+    assert!(
+        matches!(e.mode, Mode::Prompt(_)),
+        "SPC f did not open the prompt"
+    );
     keys(&mut e, "b e t a RET");
     assert_eq!(e.buf().name, "beta.rs");
 
@@ -1662,8 +1817,18 @@ fn project_search_uses_working_subdirectory_inside_git_repository() {
     let Mode::Prompt(prompt) = &e.mode else {
         panic!("grep results should open as a selection popup");
     };
-    assert!(prompt.matches.iter().any(|result| result.starts_with("inside.txt:")));
-    assert!(!prompt.matches.iter().any(|result| result.starts_with("outside.txt:")));
+    assert!(
+        prompt
+            .matches
+            .iter()
+            .any(|result| result.starts_with("inside.txt:"))
+    );
+    assert!(
+        !prompt
+            .matches
+            .iter()
+            .any(|result| result.starts_with("outside.txt:"))
+    );
     std::fs::remove_dir_all(root).ok();
 }
 
@@ -1765,15 +1930,25 @@ fn run_command_streams_output_and_opens_results() {
     e.switch_to(source_buffer);
 
     e.run("run");
-    keys(&mut e, "C-u echo SPC compiling; SPC sleep SPC 0.4; SPC echo SPC source.rs:1: SPC error RET");
+    keys(
+        &mut e,
+        "C-u echo SPC compiling; SPC sleep SPC 0.4; SPC echo SPC source.rs:1: SPC error RET",
+    );
     assert_eq!(e.windows.len(), 2);
-    assert_eq!(e.bufs[e.windows[0].buf_idx].path.as_deref(), Some(source.as_path()));
+    assert_eq!(
+        e.bufs[e.windows[0].buf_idx].path.as_deref(),
+        Some(source.as_path())
+    );
     assert_eq!(e.buf().kind, BufKind::Run);
 
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut saw_elapsed_time = false;
     let mut saw_live_output = false;
-    while !e.buf().lines.iter().any(|line| line.starts_with("Command finished in "))
+    while !e
+        .buf()
+        .lines
+        .iter()
+        .any(|line| line.starts_with("Command finished in "))
         && Instant::now() < deadline
     {
         e.tick();
@@ -1781,23 +1956,47 @@ fn run_command_streams_output_and_opens_results() {
             line.starts_with("Command running... (") && !line.ends_with("(0.0s)")
         });
         saw_live_output |= e.buf().lines.iter().any(|line| line == "compiling")
-            && e.buf().lines.get(2).is_some_and(|line| line.starts_with("Command running..."));
+            && e.buf()
+                .lines
+                .get(2)
+                .is_some_and(|line| line.starts_with("Command running..."));
         std::thread::sleep(Duration::from_millis(5));
     }
 
     assert_eq!(e.buf().kind, BufKind::Run);
-    assert!(e
-        .buf()
-        .lines
-        .iter()
-        .any(|line| line == "$ echo compiling; sleep 0.4; echo source.rs:1: error"));
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|line| line == "$ echo compiling; sleep 0.4; echo source.rs:1: error")
+    );
     assert!(e.buf().lines.iter().any(|line| line == "compiling"));
-    assert!(e.buf().lines.iter().any(|line| line == "Process exited with code 0"));
-    assert!(e.buf().lines.iter().any(|line| line.starts_with("Command finished in ")));
-    assert!(!e.buf().lines.iter().any(|line| line.starts_with("Elapsed:")));
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|line| line == "Process exited with code 0")
+    );
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|line| line.starts_with("Command finished in "))
+    );
+    assert!(
+        !e.buf()
+            .lines
+            .iter()
+            .any(|line| line.starts_with("Elapsed:"))
+    );
     assert!(saw_elapsed_time);
     assert!(saw_live_output);
-    assert!(e.buf().meta.iter().any(|meta| matches!(meta, LineMeta::Grep { .. })));
+    assert!(
+        e.buf()
+            .meta
+            .iter()
+            .any(|meta| matches!(meta, LineMeta::Grep { .. }))
+    );
     let compilation_buffer = e.cur;
     e.vim_mode = VimMode::Normal;
     keys(&mut e, "q");
@@ -1832,17 +2031,29 @@ fn run_command_uses_the_spc_x_workspace_directory() {
     keys(&mut e, "pwd RET");
 
     let deadline = Instant::now() + Duration::from_secs(3);
-    while !e.buf().lines.iter().any(|line| line.starts_with("Process exited"))
+    while !e
+        .buf()
+        .lines
+        .iter()
+        .any(|line| line.starts_with("Process exited"))
         && Instant::now() < deadline
     {
         e.tick();
         std::thread::sleep(Duration::from_millis(5));
     }
 
-    assert!(e.buf().lines.iter().any(|line| {
-        line == &format!("Directory: {}", selected.display())
-    }));
-    assert!(e.buf().lines.iter().any(|line| line == &selected.display().to_string()));
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|line| { line == &format!("Directory: {}", selected.display()) })
+    );
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|line| line == &selected.display().to_string())
+    );
     std::fs::remove_dir_all(initial).ok();
     std::fs::remove_dir_all(selected).ok();
 }
@@ -1853,12 +2064,13 @@ fn run_command_can_be_stopped_with_control_c_twice() {
     let mut e = editor_in(&dir);
 
     e.run("run");
-    keys(&mut e, "C-u sleep SPC 10 SPC & SPC echo SPC started; SPC wait RET");
+    keys(
+        &mut e,
+        "C-u sleep SPC 10 SPC & SPC echo SPC started; SPC wait RET",
+    );
     assert_eq!(e.buf().kind, BufKind::Run);
     let start_deadline = Instant::now() + Duration::from_secs(3);
-    while !e.buf().lines.iter().any(|line| line == "started")
-        && Instant::now() < start_deadline
-    {
+    while !e.buf().lines.iter().any(|line| line == "started") && Instant::now() < start_deadline {
         e.tick();
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -1866,15 +2078,29 @@ fn run_command_can_be_stopped_with_control_c_twice() {
     keys(&mut e, "C-c C-c");
 
     let deadline = Instant::now() + Duration::from_secs(3);
-    while !e.buf().lines.iter().any(|line| line == "Process stopped by user")
+    while !e
+        .buf()
+        .lines
+        .iter()
+        .any(|line| line == "Process stopped by user")
         && Instant::now() < deadline
     {
         e.tick();
         std::thread::sleep(Duration::from_millis(5));
     }
 
-    assert!(e.buf().lines.iter().any(|line| line == "Process stopped by user"));
-    assert!(e.buf().lines.iter().any(|line| line.starts_with("Command finished in ")));
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|line| line == "Process stopped by user")
+    );
+    assert!(
+        e.buf()
+            .lines
+            .iter()
+            .any(|line| line.starts_with("Command finished in "))
+    );
     std::fs::remove_dir_all(dir).ok();
 }
 
@@ -1910,8 +2136,22 @@ fn leader_z_opens_project_tree_and_each_file_in_a_new_window() {
         .unwrap();
     e.project_tree.as_mut().unwrap().cursor = src_line;
     keys(&mut e, "RET");
-    assert!(e.project_tree.as_ref().unwrap().entries.iter().any(|entry| entry.path == first));
-    assert!(e.project_tree.as_ref().unwrap().entries.iter().any(|entry| entry.path == second));
+    assert!(
+        e.project_tree
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| entry.path == first)
+    );
+    assert!(
+        e.project_tree
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| entry.path == second)
+    );
 
     for path in [&first, &second] {
         let line = e
@@ -1949,12 +2189,18 @@ fn leader_and_ctrl_x_shortcuts_work_while_project_tree_is_focused() {
     assert!(e.project_tree_focused);
 
     keys(&mut e, "SPC x");
-    assert!(matches!(e.mode, Mode::Prompt(_)), "SPC x was handled as a tree command");
+    assert!(
+        matches!(e.mode, Mode::Prompt(_)),
+        "SPC x was handled as a tree command"
+    );
     keys(&mut e, "ESC");
     assert!(e.project_tree_focused);
 
     keys(&mut e, "C-x C-f");
-    assert!(matches!(e.mode, Mode::Prompt(_)), "C-x C-f did not open the file prompt");
+    assert!(
+        matches!(e.mode, Mode::Prompt(_)),
+        "C-x C-f did not open the file prompt"
+    );
 
     std::fs::remove_dir_all(dir).ok();
 }
@@ -2134,8 +2380,14 @@ fn leader_comment_toggles_visual_selection() {
 
 #[test]
 fn wrap_segments_split_display_columns() {
-    assert_eq!(crate::editor::wrap_segments("abcdefgh", 8, 4), vec![(0, 4), (4, 8), (8, 8)]);
-    assert_eq!(crate::editor::wrap_segments("ab\tc", 4, 4), vec![(0, 4), (4, 5)]);
+    assert_eq!(
+        crate::editor::wrap_segments("abcdefgh", 8, 4),
+        vec![(0, 4), (4, 8), (8, 8)]
+    );
+    assert_eq!(
+        crate::editor::wrap_segments("ab\tc", 4, 4),
+        vec![(0, 4), (4, 5)]
+    );
 }
 
 #[test]
@@ -2155,6 +2407,29 @@ fn wrapped_scroll_keeps_cursor_visible() {
 }
 
 #[test]
+fn wrapped_scroll_keeps_nearby_lines_in_view_and_recenters_far_jumps() {
+    let dir = tmpdir("wrapped-scroll-lines");
+    let mut e = editor_in(&dir);
+    let lines = (0..40)
+        .map(|line| format!("line {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    e.buf_mut().set_text(&lines);
+    e.wrap = true;
+    e.text_w = 20;
+    e.text_h = 4;
+
+    e.buf_mut().cursor = Pos::new(2, 0);
+    e.fix_scroll();
+    assert_eq!(e.buf().top, 0);
+
+    e.buf_mut().cursor = Pos::new(30, 0);
+    e.fix_scroll();
+    assert_eq!(e.buf().top, 30);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn mouse_hover_does_not_change_window_focus() {
     use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
@@ -2162,7 +2437,12 @@ fn mouse_hover_does_not_change_window_focus() {
     e.screen_w = 80;
     e.screen_h = 24;
     e.split_window_right();
-    let other_id = e.windows.iter().find(|w| w.id != e.active_win_id).unwrap().id;
+    let other_id = e
+        .windows
+        .iter()
+        .find(|w| w.id != e.active_win_id)
+        .unwrap()
+        .id;
 
     e.on_mouse(MouseEvent {
         kind: MouseEventKind::Moved,
@@ -2188,10 +2468,20 @@ fn mouse_scroll_does_not_change_focus_and_scrolls_hovered_window() {
     let mut e = Editor::new();
     e.screen_w = 80;
     e.screen_h = 24;
-    e.buf_mut().set_text(&(0..100).map(|line| line.to_string()).collect::<Vec<_>>().join("\n"));
+    e.buf_mut().set_text(
+        &(0..100)
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
     e.split_window_right();
     let active_id = e.active_win_id;
-    let other_id = e.windows.iter().find(|window| window.id != active_id).unwrap().id;
+    let other_id = e
+        .windows
+        .iter()
+        .find(|window| window.id != active_id)
+        .unwrap()
+        .id;
 
     e.on_mouse(MouseEvent {
         kind: MouseEventKind::ScrollDown,
@@ -2201,7 +2491,14 @@ fn mouse_scroll_does_not_change_focus_and_scrolls_hovered_window() {
     });
 
     assert_eq!(e.active_win_id, active_id);
-    assert!(e.windows.iter().find(|window| window.id == other_id).unwrap().top > 0);
+    assert!(
+        e.windows
+            .iter()
+            .find(|window| window.id == other_id)
+            .unwrap()
+            .top
+            > 0
+    );
 }
 
 #[test]
@@ -2312,5 +2609,8 @@ fn image_buffer_allows_vim_leader_commands() {
 
     // Leader sequence SPC f should open the project file prompt even when on an Image buffer
     keys(&mut e, "SPC f");
-    assert!(matches!(e.mode, Mode::Prompt(_)), "SPC f did not open the prompt");
+    assert!(
+        matches!(e.mode, Mode::Prompt(_)),
+        "SPC f did not open the prompt"
+    );
 }

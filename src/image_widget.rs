@@ -2,8 +2,8 @@
 //! (Kitty Graphics Protocol and iTerm2 Inline Protocol) and seamless fallback to 2x2 Unicode Quadrant
 //! sub-pixels with Lanczos3 resampling and unsharp masking. Includes interactive Zoom and Pan.
 use crate::buffer::{Buffer, ImageRenderMode};
-use image::imageops::FilterType;
 use image::GenericImageView;
+use image::imageops::FilterType;
 use ratatui::buffer::Buffer as RatatuiBuffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
@@ -127,22 +127,22 @@ const BG_COLOR: (u8, u8, u8) = (20, 20, 20);
 
 // 16 Unicode quadrant elements corresponding to bitmasks 0b0000 .. 0b1111 (TL, TR, BL, BR)
 const QUADRANTS: [char; 16] = [
-    ' ',  // 0000
-    '▗',  // 0001 (BR)
-    '▖',  // 0010 (BL)
-    '▄',  // 0011 (BL, BR)
-    '▝',  // 0100 (TR)
-    '▐',  // 0101 (TR, BR)
-    '▞',  // 0110 (TR, BL)
-    '▟',  // 0111 (TR, BL, BR)
-    '▘',  // 1000 (TL)
-    '▚',  // 1001 (TL, BR)
-    '▌',  // 1010 (TL, BL)
-    '▙',  // 1011 (TL, BL, BR)
-    '▀',  // 1100 (TL, TR)
-    '▜',  // 1101 (TL, TR, BR)
-    '▛',  // 1110 (TL, TR, BL)
-    '█',  // 1111 (TL, TR, BL, BR)
+    ' ', // 0000
+    '▗', // 0001 (BR)
+    '▖', // 0010 (BL)
+    '▄', // 0011 (BL, BR)
+    '▝', // 0100 (TR)
+    '▐', // 0101 (TR, BR)
+    '▞', // 0110 (TR, BL)
+    '▟', // 0111 (TR, BL, BR)
+    '▘', // 1000 (TL)
+    '▚', // 1001 (TL, BR)
+    '▌', // 1010 (TL, BL)
+    '▙', // 1011 (TL, BL, BR)
+    '▀', // 1100 (TL, TR)
+    '▜', // 1101 (TL, TR, BR)
+    '▛', // 1110 (TL, TR, BL)
+    '█', // 1111 (TL, TR, BL, BR)
 ];
 
 #[inline]
@@ -270,8 +270,12 @@ impl<'a> Widget for ImageWidget<'a> {
 
             let x0 = (center_x - crop_w / 2.0).max(0.0).round() as u32;
             let y0 = (center_y - crop_h / 2.0).max(0.0).round() as u32;
-            let w = (crop_w.round() as u32).min(full_img.width().saturating_sub(x0)).max(1);
-            let h = (crop_h.round() as u32).min(full_img.height().saturating_sub(y0)).max(1);
+            let w = (crop_w.round() as u32)
+                .min(full_img.width().saturating_sub(x0))
+                .max(1);
+            let h = (crop_h.round() as u32)
+                .min(full_img.height().saturating_sub(y0))
+                .max(1);
 
             full_img.crop_imm(x0, y0, w, h)
         } else {
@@ -312,12 +316,15 @@ impl<'a> Widget for ImageWidget<'a> {
         let protocol = self.active_protocol();
         if protocol != GraphicProtocol::None {
             let current_area = (area.x, area.y, area.width, area.height);
-            let needs_send = self.buffer.image_graphic_dirty || self.buffer.image_last_rendered_area != current_area;
+            let needs_send = self.buffer.image_graphic_dirty
+                || self.buffer.image_last_rendered_area != current_area;
 
             if needs_send {
                 let max_target_px_w = (term_cols as u32 * 16).min(1920);
                 let max_target_px_h = (term_rows as u32 * 32).min(1080);
-                let img_to_send = if cropped_img.width() > max_target_px_w || cropped_img.height() > max_target_px_h {
+                let img_to_send = if cropped_img.width() > max_target_px_w
+                    || cropped_img.height() > max_target_px_h
+                {
                     cropped_img.resize(max_target_px_w, max_target_px_h, FilterType::Lanczos3)
                 } else {
                     cropped_img.clone()
@@ -325,7 +332,10 @@ impl<'a> Widget for ImageWidget<'a> {
 
                 let mut png_bytes = Vec::new();
                 let mut cursor = Cursor::new(&mut png_bytes);
-                if img_to_send.write_to(&mut cursor, image::ImageFormat::Png).is_ok() {
+                if img_to_send
+                    .write_to(&mut cursor, image::ImageFormat::Png)
+                    .is_ok()
+                {
                     let b64 = to_base64(&png_bytes);
                     let screen_x = area.x + offset_x + 1; // 1-based ANSI
                     let screen_y = area.y + offset_y + 1; // 1-based ANSI

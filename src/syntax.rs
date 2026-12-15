@@ -7,7 +7,8 @@ use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, OnceLock, RwLock};
 use syntect::highlighting::{
-    FontStyle, HighlightIterator, HighlightState, Highlighter as SyHl, Style as SyStyle, Theme, ThemeSet,
+    FontStyle, HighlightIterator, HighlightState, Highlighter as SyHl, Style as SyStyle, Theme,
+    ThemeSet,
 };
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 
@@ -22,9 +23,16 @@ fn ss() -> &'static SyntaxSet {
 fn themes() -> &'static ThemeSet {
     THEMES.get_or_init(|| {
         let mut ts = ThemeSet::load_defaults();
+        ts.themes.retain(|name, _| {
+            let lower = name.to_ascii_lowercase();
+            !lower.contains("base16") && !lower.contains("solarized") && name != "InspiredGitHub"
+        });
         ts.themes.insert(CUSTOM.to_string(), custom_theme());
-        ts.themes.insert(VIM_DEFAULT_LIGHT.to_string(), vim_default_light_theme());
+        ts.themes
+            .insert(VIM_DEFAULT_LIGHT.to_string(), vim_default_light_theme());
         ts.themes.insert(SOLAR.to_string(), solar_theme());
+        ts.themes
+            .insert(GITHUB_DARK.to_string(), github_dark_theme());
         ts.themes.insert(BASIC.to_string(), basic_theme());
         ts.themes.insert(REVERSE.to_string(), reverse_theme());
         ts.themes.insert(VIM_VIM.to_string(), vim_vim_theme());
@@ -36,16 +44,17 @@ fn resolve_theme_name(name: &str, themes: &ThemeSet) -> Option<String> {
     let name = name.trim();
     let resolved = match name.to_ascii_lowercase().as_str() {
         "ow" => CUSTOM,
-        "dark" => "base16-ocean.dark",
-        "light" => "InspiredGitHub",
+        "dark" | "github dark" | "inspiredgithub" | "inspired-github" => GITHUB_DARK,
         "vim-light" | "vim default light" => VIM_DEFAULT_LIGHT,
-        "solar" => SOLAR,
         "basic" => BASIC,
         "reverse" => REVERSE,
         "vim-vim" | "vim_vim" => VIM_VIM,
         _ => name,
     };
-    themes.themes.contains_key(resolved).then(|| resolved.to_string())
+    themes
+        .themes
+        .contains_key(resolved)
+        .then(|| resolved.to_string())
 }
 
 fn active_theme() -> &'static RwLock<String> {
@@ -68,18 +77,22 @@ fn active_theme_name() -> String {
 
 fn theme() -> &'static Theme {
     let name = active_theme_name();
-    themes().themes.get(&name).unwrap_or(&themes().themes[CUSTOM])
+    themes()
+        .themes
+        .get(&name)
+        .unwrap_or(&themes().themes[CUSTOM])
 }
 
 fn is_light() -> bool {
-    let name = active_theme_name();
-    name.to_ascii_lowercase().contains("light") || name == "InspiredGitHub"
+    active_theme_name().to_ascii_lowercase().contains("light")
 }
 
 fn truecolor() -> bool {
     static TC: OnceLock<bool> = OnceLock::new();
     *TC.get_or_init(|| {
-        std::env::var("COLORTERM").map(|v| v.contains("truecolor") || v.contains("24bit")).unwrap_or(false)
+        std::env::var("COLORTERM")
+            .map(|v| v.contains("truecolor") || v.contains("24bit"))
+            .unwrap_or(false)
     })
 }
 
@@ -126,6 +139,23 @@ pub mod palette {
 
     /// Palette entry -> terminal colour (truecolor or nearest of 256).
     pub fn c(rgb: Rgb) -> Color {
+        if super::is_github_dark_theme() {
+            let rgb = match rgb {
+                FG => (0xE6, 0xED, 0xF3),
+                DIM => (0x8B, 0x94, 0x9E),
+                KEYWORD | ERROR => (0xFF, 0x7B, 0x72),
+                FUNC => (0xD2, 0xA8, 0xFF),
+                STRING => (0xA5, 0xD6, 0xFF),
+                TYPE => (0xF0, 0x88, 0x3E),
+                CONST => (0x79, 0xC0, 0xFF),
+                SPECIAL => (0x79, 0xC0, 0xFF),
+                INFO => (0x3F, 0xB9, 0x50),
+                SEL => (0x26, 0x4F, 0x78),
+                LINE => (0x16, 0x1B, 0x22),
+                _ => rgb,
+            };
+            return super::rgb(rgb.0, rgb.1, rgb.2);
+        }
         if super::is_basic_theme() {
             return match rgb {
                 FG => Color::Black,
@@ -212,29 +242,55 @@ pub mod palette {
     }
 
     pub fn status_line_style(active: bool) -> Style {
-        if super::is_basic_theme() {
+        if super::is_github_dark_theme() {
             if active {
-                Style::default().fg(super::rgb(0x1A, 0x1B, 0x18)).bg(super::rgb(0xA7, 0x9F, 0x97))
+                Style::default()
+                    .fg(super::rgb(0xE6, 0xED, 0xF3))
+                    .bg(super::rgb(0x30, 0x36, 0x3D))
             } else {
-                Style::default().fg(super::rgb(0x1A, 0x1B, 0x18)).bg(super::rgb(0x9B, 0x93, 0x8B))
+                Style::default()
+                    .fg(super::rgb(0x8B, 0x94, 0x9E))
+                    .bg(super::rgb(0x16, 0x1B, 0x22))
+            }
+        } else if super::is_basic_theme() {
+            if active {
+                Style::default()
+                    .fg(super::rgb(0x1A, 0x1B, 0x18))
+                    .bg(super::rgb(0xA7, 0x9F, 0x97))
+            } else {
+                Style::default()
+                    .fg(super::rgb(0x1A, 0x1B, 0x18))
+                    .bg(super::rgb(0x9B, 0x93, 0x8B))
             }
         } else if super::is_reverse_theme() {
             if active {
-                Style::default().fg(super::rgb(0xBB, 0xBB, 0xBC)).bg(super::rgb(0x33, 0x33, 0x33))
+                Style::default()
+                    .fg(super::rgb(0xBB, 0xBB, 0xBC))
+                    .bg(super::rgb(0x33, 0x33, 0x33))
             } else {
-                Style::default().fg(super::rgb(0xCC, 0xCC, 0xCC)).bg(super::rgb(0x03, 0x02, 0x01))
+                Style::default()
+                    .fg(super::rgb(0xCC, 0xCC, 0xCC))
+                    .bg(super::rgb(0x03, 0x02, 0x01))
             }
         } else if super::is_vim_vim_theme() {
             if active {
-                Style::default().fg(super::rgb(0xDD, 0xDD, 0xDD)).bg(super::rgb(0x30, 0x30, 0x30))
+                Style::default()
+                    .fg(super::rgb(0xDD, 0xDD, 0xDD))
+                    .bg(super::rgb(0x30, 0x30, 0x30))
             } else {
-                Style::default().fg(super::rgb(0x88, 0x88, 0x88)).bg(super::rgb(0x18, 0x18, 0x18))
+                Style::default()
+                    .fg(super::rgb(0x88, 0x88, 0x88))
+                    .bg(super::rgb(0x18, 0x18, 0x18))
             }
         } else if super::is_solar_theme() {
             if active {
-                Style::default().fg(Color::Black).bg(super::rgb(128, 255, 160))
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(super::rgb(128, 255, 160))
             } else {
-                Style::default().fg(super::rgb(64, 64, 64)).bg(super::rgb(240, 226, 179))
+                Style::default()
+                    .fg(super::rgb(64, 64, 64))
+                    .bg(super::rgb(240, 226, 179))
             }
         } else if active {
             Style::default().add_modifier(Modifier::REVERSED)
@@ -244,8 +300,14 @@ pub mod palette {
     }
 
     pub fn menu_selected_style() -> Style {
-        if super::is_basic_theme() {
-            Style::default().fg(super::rgb(0x1A, 0x1B, 0x18)).bg(super::rgb(0xD8, 0xC7, 0xAD))
+        if super::is_github_dark_theme() {
+            Style::default()
+                .fg(super::rgb(0xE6, 0xED, 0xF3))
+                .bg(super::rgb(0x26, 0x4F, 0x78))
+        } else if super::is_basic_theme() {
+            Style::default()
+                .fg(super::rgb(0x1A, 0x1B, 0x18))
+                .bg(super::rgb(0xD8, 0xC7, 0xAD))
         } else if super::is_reverse_theme() {
             Style::default().fg(c(FG)).bg(super::rgb(0x48, 0x48, 0x48))
         } else if super::is_vim_vim_theme() {
@@ -254,7 +316,9 @@ pub mod palette {
                 .bg(super::rgb(0x30, 0x30, 0x30))
                 .add_modifier(Modifier::BOLD)
         } else if super::is_solar_theme() {
-            Style::default().fg(Color::Black).bg(super::rgb(128, 255, 160))
+            Style::default()
+                .fg(Color::Black)
+                .bg(super::rgb(128, 255, 160))
         } else {
             Style::default().fg(c(FG)).bg(c(SEL))
         }
@@ -263,13 +327,21 @@ pub mod palette {
     pub fn cursor_style() -> Style {
         if super::is_vim_vim_theme() {
             Style::default().add_modifier(Modifier::REVERSED)
+        } else if super::is_github_dark_theme() {
+            Style::default()
+                .fg(Color::White)
+                .bg(super::rgb(0x2F, 0x81, 0xF7))
         } else {
-            Style::default().fg(Color::Black).bg(super::rgb(255, 165, 0))
+            Style::default()
+                .fg(Color::Black)
+                .bg(super::rgb(255, 165, 0))
         }
     }
 
     pub fn search_bg() -> Color {
-        if super::is_basic_theme() {
+        if super::is_github_dark_theme() {
+            super::rgb(0x9E, 0x6A, 0x03)
+        } else if super::is_basic_theme() {
             super::rgb(0xE5, 0xDA, 0xC8)
         } else if super::is_reverse_theme() {
             super::rgb(0xEE, 0x82, 0xEE)
@@ -285,7 +357,9 @@ pub mod palette {
     }
 
     pub fn search_fg() -> Color {
-        if super::is_reverse_theme() {
+        if super::is_github_dark_theme() {
+            super::rgb(0xE6, 0xED, 0xF3)
+        } else if super::is_reverse_theme() {
             super::rgb(0x65, 0x43, 0x21)
         } else {
             Color::Black
@@ -293,7 +367,9 @@ pub mod palette {
     }
 
     pub fn border_color() -> Color {
-        if super::is_reverse_theme() {
+        if super::is_github_dark_theme() {
+            super::rgb(0x30, 0x36, 0x3D)
+        } else if super::is_reverse_theme() {
             super::rgb(0x40, 0x40, 0x40)
         } else if super::is_vim_vim_theme() {
             super::rgb(0x50, 0x50, 0x50)
@@ -303,7 +379,9 @@ pub mod palette {
     }
 
     pub fn cursor_line_number_style() -> Style {
-        let color = if super::is_vim_vim_theme() {
+        let color = if super::is_github_dark_theme() {
+            super::rgb(0x79, 0xC0, 0xFF)
+        } else if super::is_vim_vim_theme() {
             super::rgb(0xDD, 0xDD, 0xDD)
         } else {
             super::rgb(0xFF, 0xFF, 0x00)
@@ -312,7 +390,9 @@ pub mod palette {
     }
 
     pub fn warn_color() -> Color {
-        if super::is_reverse_theme() {
+        if super::is_github_dark_theme() {
+            super::rgb(0xD2, 0x99, 0x22)
+        } else if super::is_reverse_theme() {
             super::rgb(0xFF, 0x8C, 0x00)
         } else if super::is_vim_vim_theme() {
             super::rgb(0xAF, 0x5F, 0x00)
@@ -324,6 +404,8 @@ pub mod palette {
     pub fn git_unstaged_color() -> Color {
         if super::is_basic_theme() {
             Color::Red
+        } else if super::is_github_dark_theme() {
+            super::rgb(0xD2, 0x99, 0x22)
         } else if super::is_solar_theme() {
             super::rgb(179, 107, 0)
         } else if super::is_vim_vim_theme() {
@@ -336,6 +418,8 @@ pub mod palette {
     pub fn git_staged_color() -> Color {
         if super::is_basic_theme() {
             basic_git_green()
+        } else if super::is_github_dark_theme() {
+            super::rgb(0x3F, 0xB9, 0x50)
         } else if super::is_reverse_theme() {
             super::rgb(0x00, 0xFF, 0x00)
         } else if super::is_vim_vim_theme() {
@@ -348,6 +432,8 @@ pub mod palette {
     pub fn git_untracked_color() -> Color {
         if super::is_basic_theme() {
             Color::Red
+        } else if super::is_github_dark_theme() {
+            super::rgb(0xFF, 0x7B, 0x72)
         } else if super::is_reverse_theme() {
             super::rgb(0xD5, 0x4E, 0x53)
         } else if super::is_vim_vim_theme() {
@@ -360,6 +446,8 @@ pub mod palette {
     pub fn git_diff_added_color() -> Option<Color> {
         if super::is_basic_theme() {
             Some(basic_git_green())
+        } else if super::is_github_dark_theme() {
+            Some(super::rgb(0x3F, 0xB9, 0x50))
         } else if super::is_reverse_theme() {
             Some(super::rgb(0x00, 0xFF, 0x00))
         } else if super::is_vim_vim_theme() {
@@ -376,6 +464,8 @@ pub mod palette {
     pub fn git_diff_removed_color() -> Option<Color> {
         if super::is_basic_theme() {
             Some(Color::Red)
+        } else if super::is_github_dark_theme() {
+            Some(super::rgb(0xF8, 0x51, 0x49))
         } else if super::is_reverse_theme() {
             Some(super::rgb(0xFF, 0x40, 0x40))
         } else if super::is_vim_vim_theme() {
@@ -388,6 +478,8 @@ pub mod palette {
     pub fn git_diff_hunk_color() -> Option<Color> {
         if super::is_basic_theme() {
             Some(Color::DarkGray)
+        } else if super::is_github_dark_theme() {
+            Some(super::rgb(0x79, 0xC0, 0xFF))
         } else if super::is_reverse_theme() {
             Some(super::rgb(0x40, 0xBF, 0xFF))
         } else if super::is_vim_vim_theme() {
@@ -400,6 +492,8 @@ pub mod palette {
     pub fn git_diff_meta_color() -> Option<Color> {
         if super::is_basic_theme() {
             Some(Color::DarkGray)
+        } else if super::is_github_dark_theme() {
+            Some(super::rgb(0x8B, 0x94, 0x9E))
         } else if super::is_vim_vim_theme() {
             Some(super::rgb(0x50, 0x50, 0x50))
         } else {
@@ -410,6 +504,8 @@ pub mod palette {
     pub fn git_commit_id_color() -> Color {
         if super::is_basic_theme() {
             Color::Red
+        } else if super::is_github_dark_theme() {
+            super::rgb(0x79, 0xC0, 0xFF)
         } else {
             warn_color()
         }
@@ -419,6 +515,7 @@ pub mod palette {
 const CUSTOM: &str = "ow";
 const VIM_DEFAULT_LIGHT: &str = "vim-default-light";
 const SOLAR: &str = "solar";
+const GITHUB_DARK: &str = "github-dark";
 const BASIC: &str = "basic";
 const REVERSE: &str = "reverse";
 const VIM_VIM: &str = "vim-vim";
@@ -429,6 +526,10 @@ fn is_custom() -> bool {
 
 fn is_vim_default_light() -> bool {
     active_theme_name() == VIM_DEFAULT_LIGHT
+}
+
+pub fn is_github_dark_theme() -> bool {
+    active_theme_name() == GITHUB_DARK
 }
 
 pub fn is_solar_theme() -> bool {
@@ -448,8 +549,18 @@ pub fn is_vim_vim_theme() -> bool {
 }
 
 pub fn terminal_theme_style() -> Option<Style> {
-    if is_basic_theme() {
-        Some(Style::default().fg(rgb(0x1A, 0x1B, 0x18)).bg(rgb(0xBF, 0xB7, 0xB1)))
+    if is_github_dark_theme() {
+        Some(
+            Style::default()
+                .fg(rgb(0xE6, 0xED, 0xF3))
+                .bg(rgb(0x0D, 0x11, 0x17)),
+        )
+    } else if is_basic_theme() {
+        Some(
+            Style::default()
+                .fg(rgb(0x1A, 0x1B, 0x18))
+                .bg(rgb(0xBF, 0xB7, 0xB1)),
+        )
     } else if is_solar_theme() {
         Some(Style::default().fg(Color::Black).bg(rgb(240, 226, 179)))
     } else if is_vim_default_light() {
@@ -474,7 +585,8 @@ pub fn set_theme(name: &str) -> Result<String, String> {
     };
     let file = crate::editor::ow_config_dir().join("theme");
     if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| format!("Could not save theme: {error}"))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not save theme: {error}"))?;
     }
     std::fs::write(&file, &name).map_err(|error| format!("Could not save theme: {error}"))?;
     *active_theme().write().unwrap() = name.clone();
@@ -483,19 +595,45 @@ pub fn set_theme(name: &str) -> Result<String, String> {
 
 fn custom_theme() -> Theme {
     use palette::*;
-    use syntect::highlighting::{Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings};
-    let col = |p: Rgb| C { r: p.0, g: p.1, b: p.2, a: 255 };
+    use syntect::highlighting::{
+        Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings,
+    };
+    let col = |p: Rgb| C {
+        r: p.0,
+        g: p.1,
+        b: p.2,
+        a: 255,
+    };
     let mut scopes: Vec<ThemeItem> = Vec::new();
     let mut add = |sel: &str, fg: Option<Rgb>, fs: Option<FontStyle>| {
         if let Ok(scope) = sel.parse::<ScopeSelectors>() {
-            scopes.push(ThemeItem { scope, style: StyleModifier { foreground: fg.map(col), background: None, font_style: fs } });
+            scopes.push(ThemeItem {
+                scope,
+                style: StyleModifier {
+                    foreground: fg.map(col),
+                    background: None,
+                    font_style: fs,
+                },
+            });
         }
     };
     // Later / more specific selectors win.
-    add("comment, punctuation.definition.comment", Some(COMMENT), None);
+    add(
+        "comment, punctuation.definition.comment",
+        Some(COMMENT),
+        None,
+    );
     add("string, punctuation.definition.string", Some(STRING), None);
-    add("constant, support.constant, variable.other.constant, constant.numeric, keyword.other.unit", Some(CONST), None);
-    add("constant.character.escape, constant.other.placeholder, constant.other.placeholder punctuation", Some(SPECIAL), None);
+    add(
+        "constant, support.constant, variable.other.constant, constant.numeric, keyword.other.unit",
+        Some(CONST),
+        None,
+    );
+    add(
+        "constant.character.escape, constant.other.placeholder, constant.other.placeholder punctuation",
+        Some(SPECIAL),
+        None,
+    );
     add("keyword, storage, storage.modifier", Some(KEYWORD), None);
     add("keyword.operator, punctuation, meta.brace", Some(FG), None);
     add("punctuation.definition.string", Some(STRING), None);
@@ -505,9 +643,21 @@ fn custom_theme() -> Theme {
         Some(TYPE),
         None,
     );
-    add("variable, support.variable, variable.parameter, variable.other", Some(VARIABLE), None);
-    add("entity.name.function, support.function, variable.function, meta.function-call entity.name.function", Some(FUNC), None);
-    add("variable.language, variable.parameter.function.language", Some(SPECIAL), None);
+    add(
+        "variable, support.variable, variable.parameter, variable.other",
+        Some(VARIABLE),
+        None,
+    );
+    add(
+        "entity.name.function, support.function, variable.function, meta.function-call entity.name.function",
+        Some(FUNC),
+        None,
+    );
+    add(
+        "variable.language, variable.parameter.function.language",
+        Some(SPECIAL),
+        None,
+    );
     add(
         "support.macro, entity.name.function.macro, entity.name.function.preprocessor, meta.preprocessor, meta.annotation, meta.attribute, punctuation.definition.annotation, variable.annotation, storage.modifier.lifetime, entity.name.lifetime",
         Some(SPECIAL),
@@ -515,15 +665,43 @@ fn custom_theme() -> Theme {
     );
     add("entity.name.tag", Some(KEYWORD), None);
     add("entity.other.attribute-name", Some(FUNC), None);
-    add("markup.heading, entity.name.section", Some(FUNC), Some(FontStyle::BOLD));
+    add(
+        "markup.heading, entity.name.section",
+        Some(FUNC),
+        Some(FontStyle::BOLD),
+    );
     add("markup.bold", None, Some(FontStyle::BOLD));
-    add("markup.underline.link, string.other.link", Some(FUNC), Some(FontStyle::UNDERLINE));
-    add("markup.raw, markup.inline.raw, markup.quote", Some(STRING), None);
-    add("markup.inserted, meta.diff.header.to-file", Some(INFO), None);
-    add("markup.deleted, meta.diff.header.from-file", Some(ERROR), None);
+    add(
+        "markup.underline.link, string.other.link",
+        Some(FUNC),
+        Some(FontStyle::UNDERLINE),
+    );
+    add(
+        "markup.raw, markup.inline.raw, markup.quote",
+        Some(STRING),
+        None,
+    );
+    add(
+        "markup.inserted, meta.diff.header.to-file",
+        Some(INFO),
+        None,
+    );
+    add(
+        "markup.deleted, meta.diff.header.from-file",
+        Some(ERROR),
+        None,
+    );
     add("markup.changed", Some(WARN), None);
-    add("meta.diff.header, meta.diff.index, meta.separator.diff", Some(DIM), None);
-    add("meta.diff.range, punctuation.definition.range.diff", Some(SPECIAL), None);
+    add(
+        "meta.diff.header, meta.diff.index, meta.separator.diff",
+        Some(DIM),
+        None,
+    );
+    add(
+        "meta.diff.range, punctuation.definition.range.diff",
+        Some(SPECIAL),
+        None,
+    );
     add("invalid.deprecated", Some(WARN), None);
     add("invalid, invalid.illegal", Some(ERROR), None);
     Theme {
@@ -539,48 +717,21 @@ fn custom_theme() -> Theme {
     }
 }
 
-fn vim_default_light_theme() -> Theme {
-    use syntect::highlighting::{Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings};
-    let col = |r, g, b| C { r, g, b, a: 255 };
-    let mut scopes = Vec::new();
-    let mut add = |selectors: &str, foreground| {
-        if let Ok(scope) = selectors.parse::<ScopeSelectors>() {
-            scopes.push(ThemeItem {
-                scope,
-                style: StyleModifier { foreground: Some(foreground), background: None, font_style: None },
-            });
-        }
-    };
-    add("comment", col(135, 95, 255));
-    add("keyword, storage", col(0, 0, 160));
-    add("string", col(0, 110, 0));
-    add("constant.numeric, constant.character", col(150, 70, 0));
-    add("entity.name.function, support.function", col(30, 70, 180));
-    add("entity.name.type, support.type", col(0, 100, 110));
-    add("entity.name.tag, entity.other.attribute-name", col(130, 0, 120));
-    Theme {
-        name: Some(VIM_DEFAULT_LIGHT.to_string()),
-        author: Some("ow".to_string()),
-        settings: ThemeSettings {
-            foreground: Some(col(255, 255, 255)),
-            background: Some(col(0, 0, 0)),
-            selection: Some(col(45, 60, 100)),
-            line_highlight: Some(col(20, 20, 20)),
-            ..Default::default()
-        },
-        scopes,
-    }
-}
-
 fn solar_theme() -> Theme {
-    use syntect::highlighting::{Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings};
+    use syntect::highlighting::{
+        Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings,
+    };
     let col = |r, g, b| C { r, g, b, a: 255 };
     let mut scopes = Vec::new();
     let mut add = |selectors: &str, foreground, font_style| {
         if let Ok(scope) = selectors.parse::<ScopeSelectors>() {
             scopes.push(ThemeItem {
                 scope,
-                style: StyleModifier { foreground: Some(foreground), background: None, font_style },
+                style: StyleModifier {
+                    foreground: Some(foreground),
+                    background: None,
+                    font_style,
+                },
             });
         }
     };
@@ -595,7 +746,11 @@ fn solar_theme() -> Theme {
     add("string, string.special", orange_red, None);
     add("entity.name.function", blue, Some(FontStyle::BOLD));
     add("support.function", blue, Some(FontStyle::BOLD));
-    add("keyword, storage, variable, constant, entity.name.type, support.type, entity.name.namespace, entity.other.attribute-name", black, Some(FontStyle::BOLD));
+    add(
+        "keyword, storage, variable, constant, entity.name.type, support.type, entity.name.namespace, entity.other.attribute-name",
+        black,
+        Some(FontStyle::BOLD),
+    );
     add("keyword.operator, punctuation", black, None);
     add("symbol", green, None);
     add("invalid, invalid.illegal", red, None);
@@ -616,7 +771,11 @@ fn solar_theme() -> Theme {
     );
     add("markup.raw, markup.inline.raw", col(0, 128, 0), None);
     add("markup.quote", gray, Some(FontStyle::ITALIC));
-    add("markup.list, punctuation.definition.list", green, Some(FontStyle::BOLD));
+    add(
+        "markup.list, punctuation.definition.list",
+        green,
+        Some(FontStyle::BOLD),
+    );
     add("markup.strikethrough", gray, Some(FontStyle::ITALIC));
     Theme {
         name: Some(SOLAR.to_string()),
@@ -632,23 +791,179 @@ fn solar_theme() -> Theme {
     }
 }
 
-fn basic_theme() -> Theme {
-    use syntect::highlighting::{Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings};
+fn github_dark_theme() -> Theme {
+    use syntect::highlighting::{
+        Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings,
+    };
     let col = |r, g, b| C { r, g, b, a: 255 };
     let mut scopes = Vec::new();
     let mut add = |selectors: &str, foreground, font_style| {
         if let Ok(scope) = selectors.parse::<ScopeSelectors>() {
             scopes.push(ThemeItem {
                 scope,
-                style: StyleModifier { foreground: Some(foreground), background: None, font_style },
+                style: StyleModifier {
+                    foreground: Some(foreground),
+                    background: None,
+                    font_style,
+                },
+            });
+        }
+    };
+    let foreground = col(230, 237, 243);
+    add(
+        "comment, punctuation.definition.comment",
+        col(139, 148, 158),
+        None,
+    );
+    add(
+        "keyword, storage, storage.modifier",
+        col(255, 123, 114),
+        None,
+    );
+    add(
+        "string, punctuation.definition.string",
+        col(165, 214, 255),
+        None,
+    );
+    add(
+        "constant, constant.numeric, constant.language",
+        col(121, 192, 255),
+        None,
+    );
+    add(
+        "entity.name.function, support.function, variable.function",
+        col(210, 168, 255),
+        None,
+    );
+    add(
+        "entity.name.type, entity.name.class, entity.name.struct, entity.name.enum, entity.name.trait, entity.name.namespace, support.type, support.class, storage.type",
+        col(240, 136, 62),
+        None,
+    );
+    add(
+        "variable, variable.parameter, variable.other",
+        foreground,
+        None,
+    );
+    add(
+        "variable.language, support.constant",
+        col(121, 192, 255),
+        None,
+    );
+    add(
+        "entity.name.tag, punctuation.definition.tag",
+        col(127, 219, 202),
+        None,
+    );
+    add("entity.other.attribute-name", col(121, 192, 255), None);
+    add(
+        "markup.heading, entity.name.section",
+        col(121, 192, 255),
+        Some(FontStyle::BOLD),
+    );
+    add("markup.bold", foreground, Some(FontStyle::BOLD));
+    add("markup.italic", foreground, Some(FontStyle::ITALIC));
+    add(
+        "markup.underline.link, string.other.link, entity.name.link",
+        col(121, 192, 255),
+        Some(FontStyle::UNDERLINE),
+    );
+    add("markup.raw, markup.inline.raw", col(165, 214, 255), None);
+    add("markup.inserted", col(63, 185, 80), None);
+    add("markup.deleted", col(248, 81, 73), None);
+    add("markup.changed", col(210, 153, 34), None);
+    add(
+        "invalid, invalid.illegal",
+        col(255, 123, 114),
+        Some(FontStyle::BOLD),
+    );
+    Theme {
+        name: Some(GITHUB_DARK.to_string()),
+        author: Some("GitHub".to_string()),
+        settings: ThemeSettings {
+            foreground: Some(foreground),
+            background: Some(col(13, 17, 23)),
+            selection: Some(col(38, 79, 120)),
+            line_highlight: Some(col(22, 27, 34)),
+            ..Default::default()
+        },
+        scopes,
+    }
+}
+
+fn vim_default_light_theme() -> Theme {
+    use syntect::highlighting::{
+        Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings,
+    };
+    let col = |r, g, b| C { r, g, b, a: 255 };
+    let mut scopes = Vec::new();
+    let mut add = |selectors: &str, foreground| {
+        if let Ok(scope) = selectors.parse::<ScopeSelectors>() {
+            scopes.push(ThemeItem {
+                scope,
+                style: StyleModifier {
+                    foreground: Some(foreground),
+                    background: None,
+                    font_style: None,
+                },
+            });
+        }
+    };
+    add("comment", col(135, 95, 255));
+    add("keyword, storage", col(0, 0, 160));
+    add("string", col(0, 110, 0));
+    add("constant.numeric, constant.character", col(150, 70, 0));
+    add("entity.name.function, support.function", col(30, 70, 180));
+    add("entity.name.type, support.type", col(0, 100, 110));
+    add(
+        "entity.name.tag, entity.other.attribute-name",
+        col(130, 0, 120),
+    );
+    Theme {
+        name: Some(VIM_DEFAULT_LIGHT.to_string()),
+        author: Some("ow".to_string()),
+        settings: ThemeSettings {
+            foreground: Some(col(255, 255, 255)),
+            background: Some(col(0, 0, 0)),
+            selection: Some(col(45, 60, 100)),
+            line_highlight: Some(col(20, 20, 20)),
+            ..Default::default()
+        },
+        scopes,
+    }
+}
+
+fn basic_theme() -> Theme {
+    use syntect::highlighting::{
+        Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings,
+    };
+    let col = |r, g, b| C { r, g, b, a: 255 };
+    let mut scopes = Vec::new();
+    let mut add = |selectors: &str, foreground, font_style| {
+        if let Ok(scope) = selectors.parse::<ScopeSelectors>() {
+            scopes.push(ThemeItem {
+                scope,
+                style: StyleModifier {
+                    foreground: Some(foreground),
+                    background: None,
+                    font_style,
+                },
             });
         }
     };
     let black = col(0, 0, 0);
     let red = col(170, 0, 0);
     let charcoal = col(0, 0, 0);
-    add("comment, punctuation.definition.comment", col(0x6B, 0x3B, 0xDB), None);
-    add("string, punctuation.definition.string", charcoal, Some(FontStyle::BOLD));
+    add(
+        "comment, punctuation.definition.comment",
+        col(0x6B, 0x3B, 0xDB),
+        None,
+    );
+    add(
+        "string, punctuation.definition.string",
+        charcoal,
+        Some(FontStyle::BOLD),
+    );
     add("keyword, storage", red, Some(FontStyle::BOLD));
     add(
         "entity.name.function, support.function, variable.function, entity.name.type, support.type, entity.name.class, storage.type",
@@ -661,10 +976,22 @@ fn basic_theme() -> Theme {
         red,
         Some(FontStyle::BOLD),
     );
-    add("markup.inserted, meta.diff.header.to-file", col(0, 128, 0), None);
+    add(
+        "markup.inserted, meta.diff.header.to-file",
+        col(0, 128, 0),
+        None,
+    );
     add("markup.deleted, meta.diff.header.from-file", red, None);
-    add("meta.diff.header, meta.diff.index, meta.separator.diff", col(96, 96, 96), None);
-    add("meta.diff.range, punctuation.definition.range.diff", col(96, 96, 96), Some(FontStyle::BOLD));
+    add(
+        "meta.diff.header, meta.diff.index, meta.separator.diff",
+        col(96, 96, 96),
+        None,
+    );
+    add(
+        "meta.diff.range, punctuation.definition.range.diff",
+        col(96, 96, 96),
+        Some(FontStyle::BOLD),
+    );
     Theme {
         name: Some(BASIC.to_string()),
         author: Some("ow".to_string()),
@@ -680,34 +1007,64 @@ fn basic_theme() -> Theme {
 }
 
 fn reverse_theme() -> Theme {
-    use syntect::highlighting::{Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings};
+    use syntect::highlighting::{
+        Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings,
+    };
     let col = |r, g, b| C { r, g, b, a: 255 };
     let mut scopes = Vec::new();
     let mut add = |selectors: &str, foreground| {
         if let Ok(scope) = selectors.parse::<ScopeSelectors>() {
             scopes.push(ThemeItem {
                 scope,
-                style: StyleModifier { foreground: Some(foreground), background: None, font_style: None },
+                style: StyleModifier {
+                    foreground: Some(foreground),
+                    background: None,
+                    font_style: None,
+                },
             });
         }
     };
     let white = col(255, 255, 255);
     add("comment, punctuation.definition.comment", col(255, 127, 36));
     add("string, punctuation.definition.string", col(255, 99, 71));
-    add("constant, support.constant, variable.other.constant, constant.numeric, keyword.other.unit", col(127, 255, 212));
+    add(
+        "constant, support.constant, variable.other.constant, constant.numeric, keyword.other.unit",
+        col(127, 255, 212),
+    );
     add("keyword, storage, storage.modifier", col(0, 255, 255));
     add("keyword.operator, punctuation, meta.brace", white);
-    add("entity.name.type, entity.name.class, entity.name.struct, entity.name.enum, entity.name.trait, entity.name.namespace, entity.name.union, entity.other.inherited-class, support.type, support.class, storage.type", col(152, 251, 152));
-    add("variable, support.variable, variable.parameter, variable.other", col(238, 220, 130));
-    add("entity.name.function, support.function, variable.function, meta.function-call entity.name.function", col(135, 206, 250));
-    add("variable.language, variable.parameter.function.language, support.macro, entity.name.function.macro, entity.name.function.preprocessor, meta.preprocessor, meta.annotation, meta.attribute, punctuation.definition.annotation, variable.annotation, storage.modifier.lifetime, entity.name.lifetime", col(255, 0, 255));
+    add(
+        "entity.name.type, entity.name.class, entity.name.struct, entity.name.enum, entity.name.trait, entity.name.namespace, entity.name.union, entity.other.inherited-class, support.type, support.class, storage.type",
+        col(152, 251, 152),
+    );
+    add(
+        "variable, support.variable, variable.parameter, variable.other",
+        col(238, 220, 130),
+    );
+    add(
+        "entity.name.function, support.function, variable.function, meta.function-call entity.name.function",
+        col(135, 206, 250),
+    );
+    add(
+        "variable.language, variable.parameter.function.language, support.macro, entity.name.function.macro, entity.name.function.preprocessor, meta.preprocessor, meta.annotation, meta.attribute, punctuation.definition.annotation, variable.annotation, storage.modifier.lifetime, entity.name.lifetime",
+        col(255, 0, 255),
+    );
     add("entity.name.tag", col(0, 255, 255));
     add("entity.other.attribute-name", col(135, 206, 250));
     add("markup.inserted, meta.diff.header.to-file", col(0, 255, 0));
-    add("markup.deleted, meta.diff.header.from-file", col(255, 64, 64));
+    add(
+        "markup.deleted, meta.diff.header.from-file",
+        col(255, 64, 64),
+    );
     add("markup.changed", col(64, 191, 255));
-    add("meta.diff.header, meta.diff.index, meta.separator.diff", col(176, 176, 176));
-    add("meta.diff.range, punctuation.definition.range.diff", col(255, 0, 255));
+    add(
+        "meta.diff.header, meta.diff.index, meta.separator.diff",
+        col(176, 176, 176),
+    );
+    add(
+        "meta.diff.range, punctuation.definition.range.diff",
+        col(255, 0, 255),
+    );
     add("invalid, invalid.illegal", col(213, 78, 83));
     Theme {
         name: Some(REVERSE.to_string()),
@@ -722,14 +1079,20 @@ fn reverse_theme() -> Theme {
 }
 
 fn vim_vim_theme() -> Theme {
-    use syntect::highlighting::{Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings};
+    use syntect::highlighting::{
+        Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings,
+    };
     let col = |r, g, b| C { r, g, b, a: 255 };
     let mut scopes = Vec::new();
     let mut add = |selectors: &str, foreground, font_style| {
         if let Ok(scope) = selectors.parse::<ScopeSelectors>() {
             scopes.push(ThemeItem {
                 scope,
-                style: StyleModifier { foreground: Some(foreground), background: None, font_style },
+                style: StyleModifier {
+                    foreground: Some(foreground),
+                    background: None,
+                    font_style,
+                },
             });
         }
     };
@@ -741,25 +1104,57 @@ fn vim_vim_theme() -> Theme {
     let magenta = col(203, 30, 209);
     let purple = col(135, 95, 255);
     add("comment, punctuation.definition.comment", purple, None);
-    add("string, punctuation.definition.string, constant.character.escape", red, None);
-    add("constant.language.boolean, constant.language.null, keyword.other.boolean", green, None);
+    add(
+        "string, punctuation.definition.string, constant.character.escape",
+        red,
+        None,
+    );
+    add(
+        "constant.language.boolean, constant.language.null, keyword.other.boolean",
+        green,
+        None,
+    );
     add("keyword, storage, storage.modifier", orange, None);
     add("keyword.operator", green, None);
     add("punctuation, meta.brace", cyan, None);
     add("entity.name.function", fg, None);
-    add("meta.function-call entity.name.function, variable.function, entity.name.function.method", magenta, None);
+    add(
+        "meta.function-call entity.name.function, variable.function, entity.name.function.method",
+        magenta,
+        None,
+    );
     add("support.function, support.function.builtin", green, None);
     add("variable, variable.parameter, variable.other", fg, None);
     add("variable.language", cyan, None);
-    add("entity.name.type, entity.name.class, entity.name.struct, entity.name.enum, entity.name.trait, entity.name.namespace, entity.name.union, entity.other.inherited-class, support.type, support.class, storage.type", fg, None);
-    add("storage.type.primitive, storage.type.builtin, support.type.builtin", green, None);
-    add("support.macro, entity.name.function.macro, entity.name.function.preprocessor, meta.preprocessor, meta.annotation, meta.attribute", magenta, None);
+    add(
+        "entity.name.type, entity.name.class, entity.name.struct, entity.name.enum, entity.name.trait, entity.name.namespace, entity.name.union, entity.other.inherited-class, support.type, support.class, storage.type",
+        fg,
+        None,
+    );
+    add(
+        "storage.type.primitive, storage.type.builtin, support.type.builtin",
+        green,
+        None,
+    );
+    add(
+        "support.macro, entity.name.function.macro, entity.name.function.preprocessor, meta.preprocessor, meta.annotation, meta.attribute",
+        magenta,
+        None,
+    );
     add("entity.name.tag, punctuation.definition.tag", cyan, None);
     add("entity.other.attribute-name", fg, None);
-    add("markup.heading, entity.name.section", cyan, Some(FontStyle::BOLD));
+    add(
+        "markup.heading, entity.name.section",
+        cyan,
+        Some(FontStyle::BOLD),
+    );
     add("markup.bold", fg, Some(FontStyle::BOLD));
     add("markup.italic", fg, Some(FontStyle::ITALIC));
-    add("markup.underline.link, string.other.link, entity.name.link", cyan, Some(FontStyle::UNDERLINE));
+    add(
+        "markup.underline.link, string.other.link, entity.name.link",
+        cyan,
+        Some(FontStyle::UNDERLINE),
+    );
     add("markup.raw, markup.inline.raw", red, None);
     add("markup.inserted, meta.diff.header.to-file", green, None);
     add("markup.deleted, meta.diff.header.from-file", red, None);
@@ -798,16 +1193,18 @@ pub enum Tok {
 
 fn basic_tok_style(t: Tok) -> Style {
     match t {
-        Tok::Bracket => Style::default().fg(Color::Black).add_modifier(Modifier::BOLD),
+        Tok::Bracket => Style::default()
+            .fg(Color::Black)
+            .add_modifier(Modifier::BOLD),
         Tok::Normal | Tok::Variable | Tok::Key | Tok::Number | Tok::Attr => {
             Style::default().fg(Color::Black)
         }
         Tok::Keyword | Tok::Literal | Tok::Escape => {
             Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
         }
-        Tok::Section | Tok::Type | Tok::Func | Tok::Str => {
-            Style::default().fg(Color::Black).add_modifier(Modifier::BOLD)
-        }
+        Tok::Section | Tok::Type | Tok::Func | Tok::Str => Style::default()
+            .fg(Color::Black)
+            .add_modifier(Modifier::BOLD),
         Tok::Comment => Style::default().fg(rgb(0x6B, 0x3B, 0xDB)),
     }
 }
@@ -876,21 +1273,41 @@ fn tok_style(t: Tok) -> Style {
             Tok::Literal => Style::default().fg(rgb(255, 185, 90)),
             Tok::Func => Style::default().fg(rgb(135, 180, 255)),
             Tok::Attr => Style::default().fg(rgb(255, 150, 220)),
-            Tok::Section => Style::default().fg(rgb(255, 150, 220)).add_modifier(Modifier::BOLD),
+            Tok::Section => Style::default()
+                .fg(rgb(255, 150, 220))
+                .add_modifier(Modifier::BOLD),
             Tok::Key => Style::default().fg(rgb(135, 180, 255)),
+        };
+    }
+    if is_github_dark_theme() {
+        return match t {
+            Tok::Normal | Tok::Bracket | Tok::Variable => Style::default().fg(rgb(230, 237, 243)),
+            Tok::Keyword => Style::default().fg(rgb(255, 123, 114)),
+            Tok::Type => Style::default().fg(rgb(240, 136, 62)),
+            Tok::Str | Tok::Escape => Style::default().fg(rgb(165, 214, 255)),
+            Tok::Comment => Style::default().fg(rgb(139, 148, 158)),
+            Tok::Number | Tok::Literal | Tok::Key => Style::default().fg(rgb(121, 192, 255)),
+            Tok::Func => Style::default().fg(rgb(210, 168, 255)),
+            Tok::Attr | Tok::Section => Style::default().fg(rgb(121, 192, 255)),
         };
     }
     if is_solar_theme() {
         return match t {
-            Tok::Normal | Tok::Bracket => Style::default().fg(Color::Black),
-            Tok::Variable => Style::default().fg(Color::Black),
-            Tok::Keyword | Tok::Type | Tok::Number | Tok::Literal | Tok::Attr | Tok::Section | Tok::Key => {
-                Style::default().fg(Color::Black).add_modifier(Modifier::BOLD)
-            }
-            Tok::Str => Style::default().fg(rgb(255, 69, 0)),
-            Tok::Escape => Style::default().fg(rgb(255, 69, 0)),
+            Tok::Normal | Tok::Bracket | Tok::Variable => Style::default().fg(Color::Black),
+            Tok::Keyword
+            | Tok::Type
+            | Tok::Number
+            | Tok::Literal
+            | Tok::Attr
+            | Tok::Section
+            | Tok::Key => Style::default()
+                .fg(Color::Black)
+                .add_modifier(Modifier::BOLD),
+            Tok::Str | Tok::Escape => Style::default().fg(rgb(255, 69, 0)),
             Tok::Comment => Style::default().fg(rgb(96, 96, 96)),
-            Tok::Func => Style::default().fg(rgb(0, 0, 255)).add_modifier(Modifier::BOLD),
+            Tok::Func => Style::default()
+                .fg(rgb(0, 0, 255))
+                .add_modifier(Modifier::BOLD),
         };
     }
     if is_basic_theme() {
@@ -988,7 +1405,9 @@ pub fn tokenize(lang: &Lang, line: &str, mut st: St) -> (Vec<Tok>, St) {
                 i = end;
             } else if lang.kv {
                 if let Some(eq) = ch.iter().position(|&c| c == '=') {
-                    let key_ok = ch[..eq].iter().all(|&c| c.is_alphanumeric() || " _.-\"'/".contains(c));
+                    let key_ok = ch[..eq]
+                        .iter()
+                        .all(|&c| c.is_alphanumeric() || " _.-\"'/".contains(c));
                     if key_ok && eq > s && !lang.line_comments.iter().any(|lc| starts(&ch, s, lc)) {
                         fill(&mut out, s, eq, Tok::Key);
                         i = eq + 1;
@@ -1099,7 +1518,11 @@ pub fn tokenize(lang: &Lang, line: &str, mut st: St) -> (Vec<Tok>, St) {
                 let prev_ident = i > 0 && is_ident(ch[i - 1]);
                 if c.is_ascii_digit() && !prev_ident {
                     let mut j = i + 1;
-                    while j < n && (ch[j].is_alphanumeric() || ch[j] == '_' || (ch[j] == '.' && ch.get(j + 1).is_some_and(|x| x.is_ascii_digit()))) {
+                    while j < n
+                        && (ch[j].is_alphanumeric()
+                            || ch[j] == '_'
+                            || (ch[j] == '.' && ch.get(j + 1).is_some_and(|x| x.is_ascii_digit())))
+                    {
                         j += 1;
                     }
                     fill(&mut out, i, j, Tok::Number);
@@ -1114,7 +1537,15 @@ pub fn tokenize(lang: &Lang, line: &str, mut st: St) -> (Vec<Tok>, St) {
                     let word: String = ch[i..j].iter().collect();
                     let literal = matches!(
                         word.as_str(),
-                        "true" | "false" | "True" | "False" | "null" | "nil" | "None" | "undefined" | "nullptr"
+                        "true"
+                            | "false"
+                            | "True"
+                            | "False"
+                            | "null"
+                            | "nil"
+                            | "None"
+                            | "undefined"
+                            | "nullptr"
                     );
                     let w = if lang.ci { word.to_lowercase() } else { word };
                     let tok = if literal {
@@ -1125,7 +1556,10 @@ pub fn tokenize(lang: &Lang, line: &str, mut st: St) -> (Vec<Tok>, St) {
                         Tok::Type
                     } else if ch[j..].iter().find(|c| !c.is_whitespace()) == Some(&'(') {
                         Tok::Func
-                    } else if lang.cap_types && ch[i].is_uppercase() && w.chars().any(|c| c.is_lowercase()) {
+                    } else if lang.cap_types
+                        && ch[i].is_uppercase()
+                        && w.chars().any(|c| c.is_lowercase())
+                    {
                         Tok::Type
                     } else {
                         Tok::Variable
@@ -1146,8 +1580,17 @@ type SyPair = (ParseState, HighlightState);
 
 enum Engine {
     Plain,
-    Syntect { syntax: &'static SyntaxReference, hl: SyHl<'static>, states: Vec<SyPair>, base: usize },
-    Extra { lang: &'static Lang, states: Vec<St>, base: usize },
+    Syntect {
+        syntax: &'static SyntaxReference,
+        hl: SyHl<'static>,
+        states: Vec<SyPair>,
+        base: usize,
+    },
+    Extra {
+        lang: &'static Lang,
+        states: Vec<St>,
+        base: usize,
+    },
 }
 
 pub struct Highlighter {
@@ -1185,7 +1628,12 @@ impl Highlighter {
         Highlighter {
             comment: syntect_comment(&syntax.name),
             name: syntax.name.clone(),
-            engine: Engine::Syntect { syntax, hl, states: vec![st], base: 0 },
+            engine: Engine::Syntect {
+                syntax,
+                hl,
+                states: vec![st],
+                base: 0,
+            },
             style_cache: HashMap::new(),
             style_cache_order: VecDeque::new(),
             cached_style_chars: 0,
@@ -1196,7 +1644,11 @@ impl Highlighter {
         Highlighter {
             name: lang.name.to_string(),
             comment: lang.line_comments.first().copied(),
-            engine: Engine::Extra { lang, states: vec![St::Normal], base: 0 },
+            engine: Engine::Extra {
+                lang,
+                states: vec![St::Normal],
+                base: 0,
+            },
             style_cache: HashMap::new(),
             style_cache_order: VecDeque::new(),
             cached_style_chars: 0,
@@ -1207,11 +1659,19 @@ impl Highlighter {
         if let Some(l) = langs::by_name(name) {
             return Some(Self::from_extra(l));
         }
-        ss().find_syntax_by_name(name).or_else(|| ss().find_syntax_by_extension(name)).map(Self::from_syntect)
+        ss().find_syntax_by_name(name)
+            .or_else(|| ss().find_syntax_by_extension(name))
+            .map(Self::from_syntect)
     }
 
     pub fn refresh_theme(&mut self) {
-        if let Engine::Syntect { syntax, hl, states, base } = &mut self.engine {
+        if let Engine::Syntect {
+            syntax,
+            hl,
+            states,
+            base,
+        } = &mut self.engine
+        {
             *hl = SyHl::new(theme());
             *states = vec![init_state(*syntax, hl)];
             *base = 0;
@@ -1221,7 +1681,12 @@ impl Highlighter {
 
     pub fn list_names() -> Vec<String> {
         let mut v: Vec<String> = langs::LANGS.iter().map(|l| l.name.to_string()).collect();
-        v.extend(ss().syntaxes().iter().filter(|s| !s.hidden).map(|s| s.name.clone()));
+        v.extend(
+            ss().syntaxes()
+                .iter()
+                .filter(|s| !s.hidden)
+                .map(|s| s.name.clone()),
+        );
         v.sort();
         v.dedup();
         v
@@ -1229,7 +1694,10 @@ impl Highlighter {
 
     pub fn detect(path: Option<&Path>, first_line: &str) -> Self {
         let fname = path.and_then(|p| p.file_name()).and_then(|s| s.to_str());
-        let ext = path.and_then(|p| p.extension()).and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase());
+        let ext = path
+            .and_then(|p| p.extension())
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase());
         if let Some(l) = langs::find(ext.as_deref(), fname) {
             return Self::from_extra(l);
         }
@@ -1267,7 +1735,12 @@ impl Highlighter {
 
         match &mut self.engine {
             Engine::Plain => {}
-            Engine::Syntect { syntax, hl, states, base } => {
+            Engine::Syntect {
+                syntax,
+                hl,
+                states,
+                base,
+            } => {
                 if from_line < *base {
                     *base = 0;
                     *states = vec![init_state(syntax, hl)];
@@ -1302,17 +1775,25 @@ impl Highlighter {
         idx: usize,
         mut get_line: impl FnMut(usize) -> Option<String>,
     ) -> Option<Arc<[Style]>> {
-        let line = get_line(idx)?;
-        if line_count > MAX_LINES || line.len() > MAX_LINE {
+        if matches!(&self.engine, Engine::Plain) || line_count > MAX_LINES {
             return None;
         }
         if let Some(styles) = self.style_cache.get(&idx) {
             return Some(Arc::clone(styles));
         }
+        let line = get_line(idx)?;
+        if line.len() > MAX_LINE {
+            return None;
+        }
 
         let mut styles = match &mut self.engine {
             Engine::Plain => return None,
-            Engine::Syntect { syntax, hl, states, base } => {
+            Engine::Syntect {
+                syntax,
+                hl,
+                states,
+                base,
+            } => {
                 if states.is_empty() || idx < *base {
                     *base = 0;
                     *states = vec![init_state(syntax, hl)];
@@ -1378,7 +1859,10 @@ impl Highlighter {
 }
 
 fn init_state(syntax: &'static SyntaxReference, hl: &SyHl<'static>) -> SyPair {
-    (ParseState::new(syntax), HighlightState::new(hl, ScopeStack::new()))
+    (
+        ParseState::new(syntax),
+        HighlightState::new(hl, ScopeStack::new()),
+    )
 }
 
 fn conv(s: SyStyle) -> Style {
@@ -1428,10 +1912,22 @@ fn bold_basic_brackets(line: &str, styles: &mut [Style]) {
 
 fn syntect_comment(name: &str) -> Option<&'static str> {
     Some(match name {
-        "Rust" | "C" | "C++" | "Go" | "Java" | "JavaScript" | "C#" | "Objective-C" | "Objective-C++" | "PHP"
-        | "Scala" | "Groovy" | "D" | "CSS" | "JSON" | "ActionScript" | "Pascal" => "//",
-        "Python" | "Ruby" | "Ruby on Rails" | "Perl" | "YAML" | "Makefile" | "R" | "Tcl" | "Shell-Unix-Generic"
-        | "Bourne Again Shell (bash)" | "Diff" | "Plain Text" | "Graphviz (DOT)" => "#",
+        "Rust" | "C" | "C++" | "Go" | "Java" | "JavaScript" | "C#" | "Objective-C"
+        | "Objective-C++" | "PHP" | "Scala" | "Groovy" | "D" | "CSS" | "JSON" | "ActionScript"
+        | "Pascal" => "//",
+        "Python"
+        | "Ruby"
+        | "Ruby on Rails"
+        | "Perl"
+        | "YAML"
+        | "Makefile"
+        | "R"
+        | "Tcl"
+        | "Shell-Unix-Generic"
+        | "Bourne Again Shell (bash)"
+        | "Diff"
+        | "Plain Text"
+        | "Graphviz (DOT)" => "#",
         "Haskell" | "Lua" | "SQL" => "--",
         "LaTeX" | "TeX" | "Erlang" | "MATLAB" | "BibTeX" => "%",
         "Lisp" | "Clojure" => ";",
@@ -1450,10 +1946,32 @@ mod tests {
     #[test]
     fn vim_default_light_theme_has_black_background_and_blue_comments() {
         let theme = &themes().themes[VIM_DEFAULT_LIGHT];
-        assert_eq!(theme.settings.foreground, Some(syntect::highlighting::Color { r: 255, g: 255, b: 255, a: 255 }));
-        assert_eq!(theme.settings.background, Some(syntect::highlighting::Color { r: 0, g: 0, b: 0, a: 255 }));
+        assert_eq!(
+            theme.settings.foreground,
+            Some(syntect::highlighting::Color {
+                r: 255,
+                g: 255,
+                b: 255,
+                a: 255
+            })
+        );
+        assert_eq!(
+            theme.settings.background,
+            Some(syntect::highlighting::Color {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 255
+            })
+        );
         assert!(theme.scopes.iter().any(|item| {
-            item.style.foreground == Some(syntect::highlighting::Color { r: 135, g: 95, b: 255, a: 255 })
+            item.style.foreground
+                == Some(syntect::highlighting::Color {
+                    r: 135,
+                    g: 95,
+                    b: 255,
+                    a: 255,
+                })
         }));
     }
 
@@ -1463,10 +1981,18 @@ mod tests {
         assert_eq!(theme.settings.background, None);
         assert_eq!(
             theme.settings.selection,
-            Some(syntect::highlighting::Color { r: 65, g: 105, b: 225, a: 255 })
+            Some(syntect::highlighting::Color {
+                r: 65,
+                g: 105,
+                b: 225,
+                a: 255
+            })
         );
         assert_eq!(theme.settings.line_highlight, None);
-        assert_eq!(resolve_theme_name("Reverse", themes()).as_deref(), Some(REVERSE));
+        assert_eq!(
+            resolve_theme_name("Reverse", themes()).as_deref(),
+            Some(REVERSE)
+        );
         for color in [
             (0, 255, 255),
             (135, 206, 250),
@@ -1494,10 +2020,18 @@ mod tests {
         assert_eq!(theme.settings.background, None);
         assert_eq!(
             theme.settings.selection,
-            Some(syntect::highlighting::Color { r: 48, g: 48, b: 48, a: 255 })
+            Some(syntect::highlighting::Color {
+                r: 48,
+                g: 48,
+                b: 48,
+                a: 255
+            })
         );
         assert_eq!(theme.settings.line_highlight, None);
-        assert_eq!(resolve_theme_name("vim_vim", themes()).as_deref(), Some(VIM_VIM));
+        assert_eq!(
+            resolve_theme_name("vim_vim", themes()).as_deref(),
+            Some(VIM_VIM)
+        );
         for color in [
             (135, 95, 255),
             (204, 4, 3),
@@ -1535,9 +2069,18 @@ mod tests {
             Some(super::rgb(0x48, 0x48, 0x48))
         );
         assert_eq!(palette::git_staged_color(), super::rgb(0x00, 0xFF, 0x00));
-        assert_eq!(palette::git_diff_added_color(), Some(super::rgb(0x00, 0xFF, 0x00)));
-        assert_eq!(palette::git_diff_removed_color(), Some(super::rgb(0xFF, 0x40, 0x40)));
-        assert_eq!(palette::git_diff_hunk_color(), Some(super::rgb(0x40, 0xBF, 0xFF)));
+        assert_eq!(
+            palette::git_diff_added_color(),
+            Some(super::rgb(0x00, 0xFF, 0x00))
+        );
+        assert_eq!(
+            palette::git_diff_removed_color(),
+            Some(super::rgb(0xFF, 0x40, 0x40))
+        );
+        assert_eq!(
+            palette::git_diff_hunk_color(),
+            Some(super::rgb(0x40, 0xBF, 0xFF))
+        );
 
         *active_theme().write().unwrap() = VIM_VIM.to_string();
         assert_eq!(palette::search_bg(), super::rgb(0xFF, 0xFF, 0x00));
@@ -1551,14 +2094,25 @@ mod tests {
             palette::menu_selected_style().bg,
             Some(super::rgb(0x30, 0x30, 0x30))
         );
-        assert!(palette::cursor_style()
-            .add_modifier
-            .contains(Modifier::REVERSED));
+        assert!(
+            palette::cursor_style()
+                .add_modifier
+                .contains(Modifier::REVERSED)
+        );
         assert_eq!(palette::git_staged_color(), super::rgb(0x19, 0xCB, 0x00));
         assert_eq!(palette::git_unstaged_color(), super::rgb(0x0D, 0xCD, 0xCD));
-        assert_eq!(palette::git_diff_added_color(), Some(super::rgb(0x19, 0xCB, 0x00)));
-        assert_eq!(palette::git_diff_removed_color(), Some(super::rgb(0xCC, 0x04, 0x03)));
-        assert_eq!(palette::git_diff_hunk_color(), Some(super::rgb(0x0D, 0xCD, 0xCD)));
+        assert_eq!(
+            palette::git_diff_added_color(),
+            Some(super::rgb(0x19, 0xCB, 0x00))
+        );
+        assert_eq!(
+            palette::git_diff_removed_color(),
+            Some(super::rgb(0xCC, 0x04, 0x03))
+        );
+        assert_eq!(
+            palette::git_diff_hunk_color(),
+            Some(super::rgb(0x0D, 0xCD, 0xCD))
+        );
 
         *active_theme().write().unwrap() = previous;
     }
@@ -1568,9 +2122,17 @@ mod tests {
         let theme = &themes().themes[BASIC];
         assert_eq!(
             theme.settings.background,
-            Some(syntect::highlighting::Color { r: 0xBF, g: 0xB7, b: 0xB1, a: 255 })
+            Some(syntect::highlighting::Color {
+                r: 0xBF,
+                g: 0xB7,
+                b: 0xB1,
+                a: 255
+            })
         );
-        assert_eq!(resolve_theme_name("Basic", themes()).as_deref(), Some(BASIC));
+        assert_eq!(
+            resolve_theme_name("Basic", themes()).as_deref(),
+            Some(BASIC)
+        );
         assert_eq!(resolve_theme_name("greige", themes()), None);
         for color in [
             (0x00, 0x00, 0x00),
@@ -1590,19 +2152,24 @@ mod tests {
         }
         for color in [(0x00, 0xAA, 0xAA), (0xAA, 0x00, 0xAA)] {
             assert!(!theme.scopes.iter().any(|item| {
-                    item.style.foreground
-                        == Some(syntect::highlighting::Color {
-                            r: color.0,
-                            g: color.1,
-                            b: color.2,
-                            a: 255,
-                        })
+                item.style.foreground
+                    == Some(syntect::highlighting::Color {
+                        r: color.0,
+                        g: color.1,
+                        b: color.2,
+                        a: 255,
+                    })
             }));
         }
         assert!(theme.scopes.iter().any(|item| {
             item.style.foreground
-                    == Some(syntect::highlighting::Color { r: 170, g: 0, b: 0, a: 255 })
-                    && item.style.font_style == Some(FontStyle::BOLD)
+                == Some(syntect::highlighting::Color {
+                    r: 170,
+                    g: 0,
+                    b: 0,
+                    a: 255,
+                })
+                && item.style.font_style == Some(FontStyle::BOLD)
         }));
     }
 
@@ -1656,61 +2223,75 @@ mod tests {
     }
 
     #[test]
-    fn solar_theme_registers_palette_and_bold_functions() {
-        let theme = &themes().themes[SOLAR];
-        assert_eq!(theme.settings.foreground, Some(syntect::highlighting::Color { r: 0, g: 0, b: 0, a: 255 }));
-        assert_eq!(theme.settings.background, Some(syntect::highlighting::Color { r: 240, g: 226, b: 179, a: 255 }));
-        assert!(theme.scopes.iter().any(|item| {
-            item.style.foreground == Some(syntect::highlighting::Color { r: 255, g: 69, b: 0, a: 255 })
+    fn github_dark_is_the_only_github_theme_and_replaces_legacy_aliases() {
+        let theme_set = themes();
+        let names = theme_names();
+        assert!(names.contains(&GITHUB_DARK.to_string()));
+        assert!(names.contains(&SOLAR.to_string()));
+        assert!(!names.iter().any(|name| {
+            let lower = name.to_ascii_lowercase();
+            lower.contains("base16") || lower.contains("solarized") || name == "InspiredGitHub"
         }));
-        assert!(theme.scopes.iter().any(|item| item.style.font_style == Some(FontStyle::BOLD)));
-        assert!(theme.scopes.iter().any(|item| {
-            item.style.foreground == Some(syntect::highlighting::Color { r: 0, g: 0, b: 0, a: 255 })
-                && item.style.font_style == Some(FontStyle::BOLD)
-        }));
-        assert!(theme.scopes.iter().any(|item| {
-            item.style.foreground == Some(syntect::highlighting::Color { r: 0, g: 0, b: 255, a: 255 })
-                && item.style.font_style == Some(FontStyle::BOLD)
-        }));
-        assert!(theme.scopes.iter().any(|item| item.style.font_style == Some(FontStyle::ITALIC)));
-        assert!(theme.scopes.iter().any(|item| {
-            item.style.foreground == Some(syntect::highlighting::Color { r: 0, g: 128, b: 0, a: 255 })
-        }));
+        assert_eq!(
+            resolve_theme_name("dark", theme_set).as_deref(),
+            Some(GITHUB_DARK)
+        );
+        assert_eq!(
+            resolve_theme_name("InspiredGitHub", theme_set).as_deref(),
+            Some(GITHUB_DARK)
+        );
+        assert_eq!(
+            resolve_theme_name("inspired-github", theme_set).as_deref(),
+            Some(GITHUB_DARK)
+        );
+
+        let theme = &theme_set.themes[GITHUB_DARK];
+        assert_eq!(
+            theme.settings.foreground,
+            Some(syntect::highlighting::Color {
+                r: 230,
+                g: 237,
+                b: 243,
+                a: 255
+            })
+        );
+        assert_eq!(
+            theme.settings.background,
+            Some(syntect::highlighting::Color {
+                r: 13,
+                g: 17,
+                b: 23,
+                a: 255
+            })
+        );
     }
 
     #[test]
-    fn solar_theme_highlights_markdown_constructs() {
+    fn github_dark_highlights_markdown_constructs() {
         let syntax = ss().find_syntax_by_extension("md").unwrap();
-        let theme = &themes().themes[SOLAR];
+        let theme = &themes().themes[GITHUB_DARK];
         let highlighter = SyHl::new(theme);
-        let render = |line: &str| {
-            let mut state = init_state(syntax, &highlighter);
-            let line = format!("{line}\n");
-            let ops = state.0.parse_line(&line, ss()).unwrap();
-            HighlightIterator::new(&mut state.1, &ops, &line, &highlighter)
-                .map(|(style, text)| (text.to_string(), style))
-                .collect::<Vec<_>>()
-        };
-        let style_for = |spans: &[(String, SyStyle)], text: &str| {
-            spans.iter().find(|(span, _)| span.contains(text)).unwrap().1
-        };
-
-        let heading = render("# Heading");
-        let heading = style_for(&heading, "Heading");
-        assert_eq!(heading.foreground, syntect::highlighting::Color { r: 0, g: 0, b: 255, a: 255 });
+        let line = "# Heading\n";
+        let mut state = init_state(syntax, &highlighter);
+        let ops = state.0.parse_line(line, ss()).unwrap();
+        let spans = HighlightIterator::new(&mut state.1, &ops, line, &highlighter)
+            .map(|(style, text)| (text.to_string(), style))
+            .collect::<Vec<_>>();
+        let heading = spans
+            .iter()
+            .find(|(span, _)| span.contains("Heading"))
+            .unwrap()
+            .1;
+        assert_eq!(
+            heading.foreground,
+            syntect::highlighting::Color {
+                r: 121,
+                g: 192,
+                b: 255,
+                a: 255
+            }
+        );
         assert!(heading.font_style.contains(FontStyle::BOLD));
-
-        let bold = render("**bold**");
-        let bold = style_for(&bold, "bold");
-        assert!(bold.font_style.contains(FontStyle::BOLD));
-
-        let italic = render("*italic*");
-        let italic = style_for(&italic, "italic");
-        assert!(italic.font_style.contains(FontStyle::ITALIC));
-
-        let code = render("`code`");
-        let code = style_for(&code, "code");
-        assert_eq!(code.foreground, syntect::highlighting::Color { r: 0, g: 128, b: 0, a: 255 });
     }
 
     #[test]
@@ -1865,9 +2446,11 @@ mod tests {
 
     #[test]
     fn italic_styles_are_disabled_for_comments_and_themes() {
-        assert!(!tok_style(Tok::Comment)
-            .add_modifier
-            .contains(Modifier::ITALIC));
+        assert!(
+            !tok_style(Tok::Comment)
+                .add_modifier
+                .contains(Modifier::ITALIC)
+        );
         let themed = conv(SyStyle {
             font_style: FontStyle::ITALIC,
             ..SyStyle::default()

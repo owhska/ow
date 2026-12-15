@@ -9,9 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthChar;
 
@@ -31,7 +31,9 @@ pub enum PKind {
     Kill,
     Command,
     Goto,
-    Commit { amend: bool },
+    Commit {
+        amend: bool,
+    },
     Checkout,
     Run,
     ProjFile,
@@ -47,12 +49,23 @@ pub enum PKind {
     TabWidth,
     SetLang,
     DiredCreate(PathBuf),
-    DiredRename { dir: PathBuf, source: PathBuf },
+    DiredRename {
+        dir: PathBuf,
+        source: PathBuf,
+    },
     WorkspaceDirectory,
     LspServer,
-    LspServerAction { server_id: String },
-    LspRename { path: PathBuf, line: usize, character: usize },
-    LspCodeAction { actions: Vec<serde_json::Value> },
+    LspServerAction {
+        server_id: String,
+    },
+    LspRename {
+        path: PathBuf,
+        line: usize,
+        character: usize,
+    },
+    LspCodeAction {
+        actions: Vec<serde_json::Value>,
+    },
     LspWorkspaceSymbols,
 }
 
@@ -169,7 +182,10 @@ pub struct Prompt {
 
 impl Prompt {
     pub fn new(label: &str, kind: PKind, choices: Option<Vec<String>>) -> Self {
-        let lower = choices.as_ref().map(|c| c.iter().map(|s| s.to_lowercase()).collect()).unwrap_or_default();
+        let lower = choices
+            .as_ref()
+            .map(|c| c.iter().map(|s| s.to_lowercase()).collect())
+            .unwrap_or_default();
         let mut p = Prompt {
             label: label.to_string(),
             input: String::new(),
@@ -204,7 +220,11 @@ impl Prompt {
         self.sel = 0;
         self.hint.clear();
         let Some(ch) = &self.choices else { return };
-        let limit = if matches!(&self.kind, PKind::ProjGrepResults { .. }) { 3000 } else { 200 };
+        let limit = if matches!(&self.kind, PKind::ProjGrepResults { .. }) {
+            3000
+        } else {
+            200
+        };
         let q = self.input.to_lowercase();
         if q.trim().is_empty() {
             self.matches = ch.iter().take(limit).cloned().collect();
@@ -230,7 +250,11 @@ impl Prompt {
             }
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(ch[a.1].len().cmp(&ch[b.1].len())));
-        self.matches = scored.into_iter().take(limit).map(|(_, i)| ch[i].clone()).collect();
+        self.matches = scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, i)| ch[i].clone())
+            .collect();
     }
 
     fn byte(&self) -> usize {
@@ -438,7 +462,13 @@ impl WindowTree {
     }
 
     pub fn balance(&mut self) {
-        if let WindowTree::Split { ratio, first, second, .. } = self {
+        if let WindowTree::Split {
+            ratio,
+            first,
+            second,
+            ..
+        } = self
+        {
             *ratio = 0.5;
             first.balance();
             second.balance();
@@ -448,7 +478,9 @@ impl WindowTree {
     pub fn contains(&self, target_id: usize) -> bool {
         match self {
             WindowTree::Leaf(id) => *id == target_id,
-            WindowTree::Split { first, second, .. } => first.contains(target_id) || second.contains(target_id),
+            WindowTree::Split { first, second, .. } => {
+                first.contains(target_id) || second.contains(target_id)
+            }
         }
     }
 
@@ -504,7 +536,12 @@ impl WindowTree {
     pub fn resize_split(&mut self, target_id: usize, dir: SplitDir, delta: f32) -> bool {
         match self {
             WindowTree::Leaf(_) => false,
-            WindowTree::Split { dir: s_dir, ratio, first, second } => {
+            WindowTree::Split {
+                dir: s_dir,
+                ratio,
+                first,
+                second,
+            } => {
                 if *s_dir == dir && (first.contains(target_id) || second.contains(target_id)) {
                     if first.contains(target_id) {
                         *ratio = (*ratio + delta).clamp(0.1, 0.9);
@@ -513,7 +550,8 @@ impl WindowTree {
                     }
                     return true;
                 }
-                first.resize_split(target_id, dir, delta) || second.resize_split(target_id, dir, delta)
+                first.resize_split(target_id, dir, delta)
+                    || second.resize_split(target_id, dir, delta)
             }
         }
     }
@@ -562,7 +600,9 @@ impl WindowTree {
         };
 
         let on_boundary = match dir {
-            SplitDir::Horizontal => row.abs_diff(boundary) <= 1 && column >= area.x && column < area.x + area.width,
+            SplitDir::Horizontal => {
+                row.abs_diff(boundary) <= 1 && column >= area.x && column < area.x + area.width
+            }
             SplitDir::Vertical => column == boundary && row >= area.y && row < area.y + area.height,
         };
         if on_boundary {
@@ -616,7 +656,12 @@ impl WindowTree {
             WindowTree::Leaf(id) => {
                 out.push((*id, area));
             }
-            WindowTree::Split { dir, ratio, first, second } => match dir {
+            WindowTree::Split {
+                dir,
+                ratio,
+                first,
+                second,
+            } => match dir {
                 SplitDir::Horizontal => {
                     let total_h = area.height;
                     if total_h <= 3 {
@@ -731,18 +776,22 @@ fn directional_window_neighbor(
             let overlaps_vertically = top < current_bottom && current_top < bottom;
 
             let (distance, alignment) = match direction {
-                'h' if overlaps_vertically && right <= current_left + 1 => {
-                    (current_left.saturating_sub(right), center_y.abs_diff(current_center_y))
-                }
-                'l' if overlaps_vertically && current_right <= left + 1 => {
-                    (left.saturating_sub(current_right), center_y.abs_diff(current_center_y))
-                }
-                'k' if overlaps_horizontally && bottom <= current_top + 1 => {
-                    (current_top.saturating_sub(bottom), center_x.abs_diff(current_center_x))
-                }
-                'j' if overlaps_horizontally && current_bottom <= top + 1 => {
-                    (top.saturating_sub(current_bottom), center_x.abs_diff(current_center_x))
-                }
+                'h' if overlaps_vertically && right <= current_left + 1 => (
+                    current_left.saturating_sub(right),
+                    center_y.abs_diff(current_center_y),
+                ),
+                'l' if overlaps_vertically && current_right <= left + 1 => (
+                    left.saturating_sub(current_right),
+                    center_y.abs_diff(current_center_y),
+                ),
+                'k' if overlaps_horizontally && bottom <= current_top + 1 => (
+                    current_top.saturating_sub(bottom),
+                    center_x.abs_diff(current_center_x),
+                ),
+                'j' if overlaps_horizontally && current_bottom <= top + 1 => (
+                    top.saturating_sub(current_bottom),
+                    center_x.abs_diff(current_center_x),
+                ),
                 _ => return None,
             };
             Some(((distance, alignment), *id))
@@ -878,9 +927,6 @@ pub struct Editor {
     pub screen_h: u16,
     pub disk_stamp: Instant,
 }
-
-
-
 
 impl Editor {
     pub fn new() -> Self {
@@ -1213,7 +1259,9 @@ impl Editor {
             return;
         };
         if !server.enabled || server.transport_type != "local" || server.command.is_empty() {
-            self.say(format!("MCP database {server_id} is not configured as an enabled local server"));
+            self.say(format!(
+                "MCP database {server_id} is not configured as an enabled local server"
+            ));
             return;
         }
 
@@ -1282,7 +1330,9 @@ impl Editor {
         self.bufs.push(buffer);
         self.switch_to(self.bufs.len() - 1);
         self.vim_mode = VimMode::Insert;
-        self.say("HTTP request buffer; M-RET sends, M-x http-set-token sets an in-memory Bearer token");
+        self.say(
+            "HTTP request buffer; M-RET sends, M-x http-set-token sets an in-memory Bearer token",
+        );
     }
 
     pub(crate) fn http_set_token_cmd(&mut self) {
@@ -1489,7 +1539,10 @@ impl Editor {
                         || !next_url.username().is_empty()
                         || next_url.password().is_some()
                     {
-                        return Err("Redirect must target an HTTP(S) URL without embedded credentials".into());
+                        return Err(
+                            "Redirect must target an HTTP(S) URL without embedded credentials"
+                                .into(),
+                        );
                     }
                     let same_origin = current_url.scheme() == next_url.scheme()
                         && current_url.host_str() == next_url.host_str()
@@ -1572,23 +1625,16 @@ impl Editor {
             return false;
         };
         match result {
-            Ok(output) => self.show_http_response(
-                &pending.request_buffer_name,
-                &output,
-                pending.vim_mode,
-            ),
+            Ok(output) => {
+                self.show_http_response(&pending.request_buffer_name, &output, pending.vim_mode)
+            }
             Err(error) if error == "HTTP request cancelled" => self.say(error),
             Err(error) => self.say(format!("HTTP request failed: {error}")),
         }
         true
     }
 
-    fn show_http_response(
-        &mut self,
-        request_buffer_name: &str,
-        output: &str,
-        vim_mode: VimMode,
-    ) {
+    fn show_http_response(&mut self, request_buffer_name: &str, output: &str, vim_mode: VimMode) {
         let result_name = "*HTTP Response*";
         let request_window = self
             .bufs
@@ -1744,16 +1790,16 @@ impl Editor {
     }
 
     fn poll_sql_query(&mut self) -> bool {
-        let received = self
-            .sql_request
-            .as_ref()
-            .and_then(|pending| match pending.receiver.try_recv() {
-                Ok(result) => Some(result),
-                Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => {
-                    Some(Err("SQL query worker stopped unexpectedly".into()))
-                }
-            });
+        let received =
+            self.sql_request
+                .as_ref()
+                .and_then(|pending| match pending.receiver.try_recv() {
+                    Ok(result) => Some(result),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => {
+                        Some(Err("SQL query worker stopped unexpectedly".into()))
+                    }
+                });
         let Some(result) = received else {
             return false;
         };
@@ -1804,7 +1850,9 @@ impl Editor {
                     }
                 }
                 Err(error) => {
-                    self.say(format!("Could not load table names for {server_id}: {error}"));
+                    self.say(format!(
+                        "Could not load table names for {server_id}: {error}"
+                    ));
                 }
             }
             redraw = true;
@@ -1961,7 +2009,14 @@ impl Editor {
             .filter_map(|line| buffer.line_text(line))
             .collect::<Vec<_>>()
             .join("\n");
-        let before: String = before.chars().rev().take(6_000).collect::<Vec<_>>().into_iter().rev().collect();
+        let before: String = before
+            .chars()
+            .rev()
+            .take(6_000)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
         let after: String = after.chars().take(2_000).collect();
         let context = format!(
             "Language: {}\nCode before cursor:\n{}\n\nCode after cursor:\n{}",
@@ -1995,15 +2050,16 @@ impl Editor {
     }
 
     fn poll_ai_completion(&mut self) -> bool {
-        let received = self.ai_request.as_ref().and_then(|pending| {
-            match pending.receiver.try_recv() {
-                Ok(result) => Some(result),
-                Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => {
-                    Some(Err("AI completion worker stopped unexpectedly".into()))
-                }
-            }
-        });
+        let received =
+            self.ai_request
+                .as_ref()
+                .and_then(|pending| match pending.receiver.try_recv() {
+                    Ok(result) => Some(result),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => {
+                        Some(Err("AI completion worker stopped unexpectedly".into()))
+                    }
+                });
         let mut redraw = false;
         if let Some(result) = received {
             if let Some(pending) = self.ai_request.take() {
@@ -2017,11 +2073,8 @@ impl Editor {
                     match result {
                         Ok(suggestion) => {
                             self.ai_suggestion = Some(suggestion);
-                            self.ai_suggestion_context = Some((
-                                pending.buffer_index,
-                                pending.cursor,
-                                pending.version,
-                            ));
+                            self.ai_suggestion_context =
+                                Some((pending.buffer_index, pending.cursor, pending.version));
                         }
                         Err(error) => self.say(error),
                     }
@@ -2113,9 +2166,10 @@ impl Editor {
         };
         if buffer_index != self.cur
             || self.vim_mode != VimMode::Insert
-            || !self.bufs.get(buffer_index).is_some_and(|buffer| {
-                buffer.cursor == cursor && buffer.version == version
-            })
+            || !self
+                .bufs
+                .get(buffer_index)
+                .is_some_and(|buffer| buffer.cursor == cursor && buffer.version == version)
         {
             self.ai_suggestion = None;
             self.ai_suggestion_context = None;
@@ -2136,9 +2190,10 @@ impl Editor {
         let (buffer_index, cursor, version) = self.ai_suggestion_context?;
         if buffer_index == self.cur
             && self.vim_mode == VimMode::Insert
-            && self.bufs.get(buffer_index).is_some_and(|buffer| {
-                buffer.cursor == cursor && buffer.version == version
-            })
+            && self
+                .bufs
+                .get(buffer_index)
+                .is_some_and(|buffer| buffer.cursor == cursor && buffer.version == version)
         {
             self.ai_suggestion.as_deref()
         } else {
@@ -2157,11 +2212,18 @@ impl Editor {
             s.to_string()
         };
         let p = PathBuf::from(&s);
-        let p = if p.is_absolute() { p } else { self.workspace_root().join(p) };
+        let p = if p.is_absolute() {
+            p
+        } else {
+            self.workspace_root().join(p)
+        };
         if let Ok(c) = std::fs::canonicalize(&p) {
             return c;
         }
-        match (p.parent().and_then(|d| std::fs::canonicalize(d).ok()), p.file_name()) {
+        match (
+            p.parent().and_then(|d| std::fs::canonicalize(d).ok()),
+            p.file_name(),
+        ) {
             (Some(d), Some(f)) => d.join(f),
             _ => p,
         }
@@ -2189,17 +2251,25 @@ impl Editor {
     }
 
     pub fn open_path(&mut self, path: &Path) -> Result<usize, String> {
-        if let Some(i) = self.bufs.iter().position(|b| b.kind == BufKind::File && b.path.as_deref() == Some(path)) {
+        if let Some(i) = self
+            .bufs
+            .iter()
+            .position(|b| b.kind == BufKind::File && b.path.as_deref() == Some(path))
+        {
             self.remember_recent(path);
             return Ok(i);
         }
         let b = if path.is_dir() {
             return Err("is a directory".into());
         } else if path.exists() {
-            let metadata = std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+            let metadata =
+                std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
             let file_size = metadata.len();
             if file_size >= ASYNC_FILE_LOAD_THRESHOLD {
-                let name = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_default();
                 let mut placeholder = Buffer::new(&name);
                 placeholder.path = Some(path.to_path_buf());
                 placeholder.file_size = Some(file_size);
@@ -2214,7 +2284,9 @@ impl Editor {
                         let result = Buffer::load(&load_path).map_err(|error| error.to_string());
                         let _ = sender.send(result);
                     })
-                    .map_err(|error| format!("Could not start loading {}: {error}", path.display()))?;
+                    .map_err(|error| {
+                        format!("Could not start loading {}: {error}", path.display())
+                    })?;
                 let index = self.add_buffer(placeholder, path);
                 self.pending_loads.push(PendingLoad {
                     buffer_index: index,
@@ -2227,7 +2299,12 @@ impl Editor {
                 Buffer::load(path).map_err(|e| format!("{}: {e}", path.display()))?
             }
         } else {
-            let mut b = Buffer::new(&path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+            let mut b = Buffer::new(
+                &path
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+            );
             b.path = Some(path.to_path_buf());
             b.redetect();
             b
@@ -2237,8 +2314,11 @@ impl Editor {
 
     fn add_buffer(&mut self, b: Buffer, path: &Path) -> usize {
         // drop an untouched *scratch* when the first real file is opened
-        if self.bufs.len() == 1 && self.bufs[0].name == "*scratch*" && !self.bufs[0].modified
-            && self.bufs[0].line_count() == 1 && self.bufs[0].line_len(0) == 0
+        if self.bufs.len() == 1
+            && self.bufs[0].name == "*scratch*"
+            && !self.bufs[0].modified
+            && self.bufs[0].line_count() == 1
+            && self.bufs[0].line_len(0) == 0
         {
             self.bufs.clear();
             self.cur = 0;
@@ -2254,32 +2334,64 @@ impl Editor {
         self.recent_files.insert(0, path);
         self.recent_files.truncate(30);
         let file = ow_config_dir().join("recent");
-        if let Some(parent) = file.parent() { let _ = std::fs::create_dir_all(parent); }
-        let data = self.recent_files.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>().join("\n");
+        if let Some(parent) = file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let data = self
+            .recent_files
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
         let _ = std::fs::write(file, data);
     }
 
     pub fn recent_files_cmd(&mut self) {
         if self.recent_files.is_empty() {
             self.recent_files = std::fs::read_to_string(ow_config_dir().join("recent"))
-                .map(|s| s.lines().map(PathBuf::from).filter(|p| p.exists()).collect())
+                .map(|s| {
+                    s.lines()
+                        .map(PathBuf::from)
+                        .filter(|p| p.exists())
+                        .collect()
+                })
                 .unwrap_or_default();
         }
-        let choices = self.recent_files.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>();
-        if choices.is_empty() { self.say("No recent files"); return; }
+        let choices = self
+            .recent_files
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect::<Vec<_>>();
+        if choices.is_empty() {
+            self.say("No recent files");
+            return;
+        }
         self.start_prompt(Prompt::new("Recent file: ", PKind::FindFile, Some(choices)));
     }
 
     pub fn bookmark_current_file(&mut self) {
-        let Some(path) = self.buf().path.clone() else { self.say("Current buffer is not a file"); return; };
+        let Some(path) = self.buf().path.clone() else {
+            self.say("Current buffer is not a file");
+            return;
+        };
         if self.bookmarks.is_empty() {
             self.bookmarks = std::fs::read_to_string(ow_config_dir().join("bookmarks"))
-                .map(|s| s.lines().map(PathBuf::from).collect()).unwrap_or_default();
+                .map(|s| s.lines().map(PathBuf::from).collect())
+                .unwrap_or_default();
         }
-        if !self.bookmarks.contains(&path) { self.bookmarks.push(path); }
+        if !self.bookmarks.contains(&path) {
+            self.bookmarks.push(path);
+        }
         let file = ow_config_dir().join("bookmarks");
-        if let Some(parent) = file.parent() { let _ = std::fs::create_dir_all(parent); }
-        let data = self.bookmarks.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>().join("\n");
+        if let Some(parent) = file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let data = self
+            .bookmarks
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
         let _ = std::fs::write(file, data);
         self.say("File bookmarked");
     }
@@ -2287,16 +2399,31 @@ impl Editor {
     pub fn bookmark_list(&mut self) {
         if self.bookmarks.is_empty() {
             self.bookmarks = std::fs::read_to_string(ow_config_dir().join("bookmarks"))
-                .map(|s| s.lines().map(PathBuf::from).filter(|p| p.exists()).collect())
+                .map(|s| {
+                    s.lines()
+                        .map(PathBuf::from)
+                        .filter(|p| p.exists())
+                        .collect()
+                })
                 .unwrap_or_default();
         }
-        let choices = self.bookmarks.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>();
-        if choices.is_empty() { self.say("No file bookmarks"); return; }
+        let choices = self
+            .bookmarks
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect::<Vec<_>>();
+        if choices.is_empty() {
+            self.say("No file bookmarks");
+            return;
+        }
         self.start_prompt(Prompt::new("Bookmark: ", PKind::FindFile, Some(choices)));
     }
 
     pub fn remove_current_file_bookmark(&mut self) {
-        let Some(path) = self.buf().path.clone() else { self.say("Current buffer is not a file"); return; };
+        let Some(path) = self.buf().path.clone() else {
+            self.say("Current buffer is not a file");
+            return;
+        };
         if self.bookmarks.is_empty() {
             self.bookmarks = std::fs::read_to_string(ow_config_dir().join("bookmarks"))
                 .map(|s| s.lines().map(PathBuf::from).collect())
@@ -2316,7 +2443,12 @@ impl Editor {
                 return;
             }
         }
-        let data = self.bookmarks.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>().join("\n");
+        let data = self
+            .bookmarks
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
         if let Err(error) = std::fs::write(file, data) {
             self.say(format!("Could not save bookmarks: {error}"));
             return;
@@ -2331,7 +2463,11 @@ impl Editor {
         let file = ow_config_dir().join("quick-files");
         match std::fs::read_to_string(file) {
             Ok(data) => {
-                self.quick_files = data.lines().map(PathBuf::from).filter(|path| path.exists()).collect();
+                self.quick_files = data
+                    .lines()
+                    .map(PathBuf::from)
+                    .filter(|path| path.exists())
+                    .collect();
                 Ok(())
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -2342,14 +2478,22 @@ impl Editor {
     fn save_quick_files(&self, files: &[PathBuf]) -> Result<(), String> {
         let file = ow_config_dir().join("quick-files");
         if let Some(parent) = file.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| format!("Could not save quick files: {error}"))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("Could not save quick files: {error}"))?;
         }
-        let data = files.iter().map(|path| path.to_string_lossy().to_string()).collect::<Vec<_>>().join("\n");
+        let data = files
+            .iter()
+            .map(|path| path.to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
         std::fs::write(file, data).map_err(|error| format!("Could not save quick files: {error}"))
     }
 
     pub fn add_quick_file(&mut self) {
-        let Some(path) = self.buf().path.clone() else { self.say("Current buffer is not a file"); return; };
+        let Some(path) = self.buf().path.clone() else {
+            self.say("Current buffer is not a file");
+            return;
+        };
         if let Err(error) = self.load_quick_files() {
             self.say(error);
             return;
@@ -2375,12 +2519,20 @@ impl Editor {
             return;
         }
         self.quick_files.retain(|path| path.exists());
-        let choices = self.quick_files.iter().map(|path| path.to_string_lossy().to_string()).collect::<Vec<_>>();
+        let choices = self
+            .quick_files
+            .iter()
+            .map(|path| path.to_string_lossy().to_string())
+            .collect::<Vec<_>>();
         if choices.is_empty() {
             self.say("No quick files");
             return;
         }
-        self.start_prompt(Prompt::new("Quick file (RET open, d delete): ", PKind::QuickFiles, Some(choices)));
+        self.start_prompt(Prompt::new(
+            "Quick file (RET open, d delete): ",
+            PKind::QuickFiles,
+            Some(choices),
+        ));
     }
 
     pub fn quick_file_at(&mut self, slot: usize) {
@@ -2388,7 +2540,11 @@ impl Editor {
             self.say(error);
             return;
         }
-        let Some(path) = slot.checked_sub(1).and_then(|index| self.quick_files.get(index)).cloned() else {
+        let Some(path) = slot
+            .checked_sub(1)
+            .and_then(|index| self.quick_files.get(index))
+            .cloned()
+        else {
             self.say(format!("No quick file at slot {slot}"));
             return;
         };
@@ -2418,7 +2574,11 @@ impl Editor {
         match self.save_quick_files(&files) {
             Ok(()) => {
                 self.quick_files = files;
-                let choices: Vec<String> = self.quick_files.iter().map(|path| path.to_string_lossy().to_string()).collect();
+                let choices: Vec<String> = self
+                    .quick_files
+                    .iter()
+                    .map(|path| path.to_string_lossy().to_string())
+                    .collect();
                 prompt.lower = choices.iter().map(|path| path.to_lowercase()).collect();
                 prompt.choices = Some(choices);
                 prompt.input.clear();
@@ -2433,30 +2593,49 @@ impl Editor {
     pub fn search_history_cmd(&mut self) {
         if self.search_history.is_empty() {
             self.search_history = std::fs::read_to_string(ow_config_dir().join("search-history"))
-                .map(|s| s.lines().map(|line| line.to_string()).collect()).unwrap_or_default();
+                .map(|s| s.lines().map(|line| line.to_string()).collect())
+                .unwrap_or_default();
         }
-        if self.search_history.is_empty() { self.say("No search history"); return; }
-        self.start_prompt(Prompt::new("Search history: ", PKind::SearchHistory, Some(self.search_history.clone())));
+        if self.search_history.is_empty() {
+            self.say("No search history");
+            return;
+        }
+        self.start_prompt(Prompt::new(
+            "Search history: ",
+            PKind::SearchHistory,
+            Some(self.search_history.clone()),
+        ));
     }
 
     fn remember_command(&mut self, name: &str) {
-        if name == "self-insert-command" { return; }
+        if name == "self-insert-command" {
+            return;
+        }
         self.command_history.retain(|item| item != name);
         self.command_history.insert(0, name.to_string());
         self.command_history.truncate(50);
         let file = ow_config_dir().join("command-history");
-        if let Some(parent) = file.parent() { let _ = std::fs::create_dir_all(parent); }
+        if let Some(parent) = file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         let _ = std::fs::write(file, self.command_history.join("\n"));
     }
 
     pub fn save_session(&self) {
         let file = ow_config_dir().join("session");
-        if let Some(parent) = file.parent() { let _ = std::fs::create_dir_all(parent); }
+        if let Some(parent) = file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         let mut rows = Vec::new();
         for b in &self.bufs {
             if b.kind == BufKind::File {
                 if let Some(path) = &b.path {
-                    rows.push(format!("{}\t{}\t{}", path.to_string_lossy(), b.cursor.line, b.cursor.col));
+                    rows.push(format!(
+                        "{}\t{}\t{}",
+                        path.to_string_lossy(),
+                        b.cursor.line,
+                        b.cursor.col
+                    ));
                 }
             }
         }
@@ -2464,13 +2643,26 @@ impl Editor {
     }
 
     pub fn restore_session(&mut self) {
-        let data = match std::fs::read_to_string(ow_config_dir().join("session")) { Ok(s) => s, Err(_) => return };
+        let data = match std::fs::read_to_string(ow_config_dir().join("session")) {
+            Ok(s) => s,
+            Err(_) => return,
+        };
         for row in data.lines() {
             let mut fields = row.rsplitn(3, '\t');
-            let col = fields.next().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
-            let line = fields.next().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
-            let Some(path) = fields.next() else { continue; };
-            if !Path::new(path).exists() { continue; }
+            let col = fields
+                .next()
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
+            let line = fields
+                .next()
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
+            let Some(path) = fields.next() else {
+                continue;
+            };
+            if !Path::new(path).exists() {
+                continue;
+            }
             if let Ok(i) = self.open_path(Path::new(path)) {
                 self.switch_to(i);
                 let height = self.text_h;
@@ -2599,7 +2791,11 @@ impl Editor {
         self.sync_active_win_from_buf();
         let new_id = self.next_win_id;
         self.next_win_id += 1;
-        let active_win = self.windows.iter().find(|w| w.id == self.active_win_id).cloned();
+        let active_win = self
+            .windows
+            .iter()
+            .find(|w| w.id == self.active_win_id)
+            .cloned();
         if let Some(cur) = active_win {
             let new_win = Window {
                 id: new_id,
@@ -2849,8 +3045,19 @@ impl Editor {
         self.say("Balanced windows");
     }
 
-    pub fn open_special(&mut self, name: &str, kind: BufKind, text: &str, meta: Vec<LineMeta>, keep_pos: bool) {
-        let idx = match self.bufs.iter().position(|b| b.name == name && b.kind == kind) {
+    pub fn open_special(
+        &mut self,
+        name: &str,
+        kind: BufKind,
+        text: &str,
+        meta: Vec<LineMeta>,
+        keep_pos: bool,
+    ) {
+        let idx = match self
+            .bufs
+            .iter()
+            .position(|b| b.name == name && b.kind == kind)
+        {
             Some(i) => i,
             None => {
                 let mut b = Buffer::new(name);
@@ -2868,13 +3075,21 @@ impl Editor {
             };
             b.set_special(text, meta);
             b.top = if keep_pos { b.top } else { 0 };
-            b.cursor = if keep_pos { b.clamp(old) } else { Pos::default() };
+            b.cursor = if keep_pos {
+                b.clamp(old)
+            } else {
+                Pos::default()
+            };
         }
         let (cursor, top, left) = {
             let buffer = &self.bufs[idx];
             (buffer.cursor, buffer.top, buffer.left)
         };
-        for window in self.windows.iter_mut().filter(|window| window.buf_idx == idx) {
+        for window in self
+            .windows
+            .iter_mut()
+            .filter(|window| window.buf_idx == idx)
+        {
             window.cursor = cursor;
             window.top = top;
             window.left = left;
@@ -2903,14 +3118,18 @@ impl Editor {
             {
                 continue;
             }
-            let Some(separator) = (start + 1..line_count)
-                .find(|&line| buffer.line_text(line).is_some_and(|text| text.starts_with("=======")))
-            else {
+            let Some(separator) = (start + 1..line_count).find(|&line| {
+                buffer
+                    .line_text(line)
+                    .is_some_and(|text| text.starts_with("======="))
+            }) else {
                 continue;
             };
-            let Some(end) = (separator + 1..line_count)
-                .find(|&line| buffer.line_text(line).is_some_and(|text| text.starts_with(">>>>>>> ")))
-            else {
+            let Some(end) = (separator + 1..line_count).find(|&line| {
+                buffer
+                    .line_text(line)
+                    .is_some_and(|text| text.starts_with(">>>>>>> "))
+            }) else {
                 continue;
             };
             let conflict = (start, separator, end);
@@ -3028,7 +3247,9 @@ impl Editor {
                 self.bufs[buffer_idx].set_text(&text);
                 self.set_active_window(window_id);
                 self.cur = buffer_idx;
-                self.say(format!("Copied {label} change to result; edit it or press Enter to apply"));
+                self.say(format!(
+                    "Copied {label} change to result; edit it or press Enter to apply"
+                ));
                 true
             }
             "RET" => {
@@ -3122,17 +3343,23 @@ impl Editor {
                     let is_dir = std::fs::metadata(&path)
                         .map(|metadata| metadata.is_dir())
                         .unwrap_or(false);
-                    entries.push((is_dir, entry.file_name().to_string_lossy().into_owned(), path));
+                    entries.push((
+                        is_dir,
+                        entry.file_name().to_string_lossy().into_owned(),
+                        path,
+                    ));
                 }
                 Err(err) => entry_error = Some(err),
             }
         }
         entries.sort_by(|a, b| {
-            b.0.cmp(&a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+            b.0.cmp(&a.0)
+                .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
         });
 
         let mut text = format!("{}:\n", dir.display());
-        let parent_meta = dir.parent()
+        let parent_meta = dir
+            .parent()
             .map(|parent| LineMeta::Path(parent.to_path_buf()))
             .unwrap_or(LineMeta::None);
         let mut meta = vec![LineMeta::None, parent_meta];
@@ -3149,7 +3376,11 @@ impl Editor {
             let buffer = self.buf_mut();
             buffer.path = Some(dir.clone());
             let selected_line = select
-                .and_then(|wanted| buffer.meta.iter().position(|item| matches!(item, LineMeta::Path(path) if path.as_path() == wanted)))
+                .and_then(|wanted| {
+                    buffer.meta.iter().position(
+                        |item| matches!(item, LineMeta::Path(path) if path.as_path() == wanted),
+                    )
+                })
                 .unwrap_or(1);
             buffer.cursor = Pos::new(selected_line.min(buffer.line_count().saturating_sub(1)), 2);
             buffer.top = buffer.cursor.line.saturating_sub(visible_height);
@@ -3204,12 +3435,7 @@ impl Editor {
         }
     }
 
-    fn append_project_tree(
-        &self,
-        dir: &Path,
-        depth: usize,
-        entries: &mut Vec<ProjectTreeEntry>,
-    ) {
+    fn append_project_tree(&self, dir: &Path, depth: usize, entries: &mut Vec<ProjectTreeEntry>) {
         let Ok(dir_entries) = std::fs::read_dir(dir) else {
             return;
         };
@@ -3217,10 +3443,12 @@ impl Editor {
         dir_entries.sort_by(|a, b| {
             let a_dir = a.file_type().is_ok_and(|kind| kind.is_dir());
             let b_dir = b.file_type().is_ok_and(|kind| kind.is_dir());
-            b_dir
-                .cmp(&a_dir)
-                .then_with(|| a.file_name().to_string_lossy().to_lowercase()
-                    .cmp(&b.file_name().to_string_lossy().to_lowercase()))
+            b_dir.cmp(&a_dir).then_with(|| {
+                a.file_name()
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .cmp(&b.file_name().to_string_lossy().to_lowercase())
+            })
         });
 
         for entry in dir_entries {
@@ -3273,17 +3501,24 @@ impl Editor {
         if !self.project_tree_open || self.screen_w < 30 {
             return 0;
         }
-        (self.screen_w / 4).clamp(18, 30).min(self.screen_w.saturating_sub(13))
+        (self.screen_w / 4)
+            .clamp(18, 30)
+            .min(self.screen_w.saturating_sub(13))
     }
 
     fn move_project_tree_cursor(&mut self, delta: isize) {
-        let Some(tree) = self.project_tree.as_mut() else { return };
+        let Some(tree) = self.project_tree.as_mut() else {
+            return;
+        };
         if tree.entries.is_empty() {
             tree.cursor = 0;
         } else if delta < 0 {
             tree.cursor = tree.cursor.saturating_sub(delta.unsigned_abs());
         } else {
-            tree.cursor = tree.cursor.saturating_add(delta as usize).min(tree.entries.len() - 1);
+            tree.cursor = tree
+                .cursor
+                .saturating_add(delta as usize)
+                .min(tree.entries.len() - 1);
         }
         self.fix_project_tree_scroll();
     }
@@ -3341,7 +3576,10 @@ impl Editor {
         }
         self.file_clipboard = Some(path.clone());
         self.file_clipboard_cut = false;
-        self.say(format!("Copied: {}", path.file_name().unwrap_or_default().to_string_lossy()));
+        self.say(format!(
+            "Copied: {}",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ));
     }
 
     pub fn cut_file(&mut self, path: PathBuf) {
@@ -3351,7 +3589,10 @@ impl Editor {
         }
         self.file_clipboard = Some(path.clone());
         self.file_clipboard_cut = true;
-        self.say(format!("Cut: {}", path.file_name().unwrap_or_default().to_string_lossy()));
+        self.say(format!(
+            "Cut: {}",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ));
     }
 
     pub fn paste_file(&mut self, dest_dir: PathBuf) {
@@ -3412,7 +3653,10 @@ impl Editor {
                     self.file_clipboard = None;
                     self.file_clipboard_cut = false;
                 }
-                self.say(format!("Pasted: {}", dest.file_name().unwrap_or_default().to_string_lossy()));
+                self.say(format!(
+                    "Pasted: {}",
+                    dest.file_name().unwrap_or_default().to_string_lossy()
+                ));
                 self.dired_refresh();
             }
         }
@@ -3423,20 +3667,29 @@ impl Editor {
         if let Err(e) = std::fs::File::create(&p) {
             self.say(format!("Create failed: {e}"));
         } else {
-            self.say(format!("Created: {}", p.file_name().unwrap_or_default().to_string_lossy()));
+            self.say(format!(
+                "Created: {}",
+                p.file_name().unwrap_or_default().to_string_lossy()
+            ));
             self.dired_refresh();
         }
     }
 
     pub fn delete_file(&mut self, path: PathBuf) {
         if !path_exists(path.as_path()) {
-            self.say(format!("Delete failed: {} no longer exists", path.display()));
+            self.say(format!(
+                "Delete failed: {} no longer exists",
+                path.display()
+            ));
             return;
         }
         match remove_path_recursive(&path) {
             Err(err) => self.say(format!("Delete failed: {err}")),
             Ok(()) => {
-                self.say(format!("Deleted: {}", path.file_name().unwrap_or_default().to_string_lossy()));
+                self.say(format!(
+                    "Deleted: {}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                ));
                 if self.file_clipboard.as_deref() == Some(path.as_path()) {
                     self.file_clipboard = None;
                     self.file_clipboard_cut = false;
@@ -3465,9 +3718,17 @@ impl Editor {
             return;
         }
         let dir = self.dired_current_dir();
-        let selected = self.buf().meta.get(self.buf().cursor.line).and_then(|meta| {
-            if let LineMeta::Path(path) = meta { Some(path.clone()) } else { None }
-        });
+        let selected = self
+            .buf()
+            .meta
+            .get(self.buf().cursor.line)
+            .and_then(|meta| {
+                if let LineMeta::Path(path) = meta {
+                    Some(path.clone())
+                } else {
+                    None
+                }
+            });
         if let Some(dir) = dir {
             self.open_dir_at(&dir, selected.as_deref());
         } else {
@@ -3480,21 +3741,21 @@ impl Editor {
         index: usize,
         path: Option<PathBuf>,
     ) -> Result<(usize, PathBuf, Option<String>), String> {
-        let target = path
-            .clone()
-            .or_else(|| self.bufs[index].path.clone());
+        let target = path.clone().or_else(|| self.bufs[index].path.clone());
         let mut format_warning = None;
         if self.bufs[index].kind == BufKind::File {
             match crate::formatting::format_on_save_enabled() {
                 Ok(true) => {
                     if let Some(target) = target {
-                        match crate::formatting::format_for_save(&target, &self.bufs[index].text()) {
+                        match crate::formatting::format_for_save(&target, &self.bufs[index].text())
+                        {
                             Ok(Some(formatted)) => {
                                 let output = formatted.text.replace("\r\n", "\n");
                                 let body = output.strip_suffix('\n').unwrap_or(&output);
                                 let buffer = &mut self.bufs[index];
                                 let existing = buffer.text();
-                                let existing_body = existing.strip_suffix('\n').unwrap_or(&existing);
+                                let existing_body =
+                                    existing.strip_suffix('\n').unwrap_or(&existing);
                                 if body != existing_body {
                                     let cursor = buffer.cursor;
                                     let mark = buffer.mark;
@@ -3522,7 +3783,9 @@ impl Editor {
         }
 
         let buffer = &mut self.bufs[index];
-        buffer.save(path.as_deref()).map_err(|error| error.to_string())?;
+        buffer
+            .save(path.as_deref())
+            .map_err(|error| error.to_string())?;
         let line_count = buffer.line_count();
         let path = buffer.path.clone().unwrap_or_default();
         buffer.git_marks_version = u64::MAX;
@@ -3545,7 +3808,9 @@ impl Editor {
     }
 
     pub fn reload_buffer(&mut self, idx: usize) {
-        let Some(p) = self.bufs[idx].path.clone() else { return };
+        let Some(p) = self.bufs[idx].path.clone() else {
+            return;
+        };
         match std::fs::read(&p) {
             Ok(bytes) => {
                 let b = &mut self.bufs[idx];
@@ -3570,12 +3835,9 @@ impl Editor {
             }
             let Some(p) = &b.path else { continue };
             let metadata = std::fs::metadata(p);
-            let changed = metadata
-                .as_ref()
-                .is_ok_and(|metadata| {
-                    Some(metadata.len()) != b.file_size
-                        || metadata.modified().ok() != b.mtime
-                });
+            let changed = metadata.as_ref().is_ok_and(|metadata| {
+                Some(metadata.len()) != b.file_size || metadata.modified().ok() != b.mtime
+            });
             if changed {
                 self.reload_buffer(i);
                 n += 1;
@@ -3587,8 +3849,16 @@ impl Editor {
     // ------------------------------------------------------------- scroll
     pub fn gutter(&self) -> (usize, usize) {
         let b = self.buf();
-        let marks = if b.kind == BufKind::File && b.git_tracked { 1 } else { 0 };
-        let ln = if self.line_numbers { b.line_count().to_string().len() + 1 } else { 0 };
+        let marks = if b.kind == BufKind::File && b.git_tracked {
+            1
+        } else {
+            0
+        };
+        let ln = if self.line_numbers {
+            b.line_count().to_string().len() + 1
+        } else {
+            0
+        };
         (marks, ln)
     }
 
@@ -3617,6 +3887,9 @@ impl Editor {
                     .saturating_sub(top_segment)
             };
             for line in b.top + 1..l {
+                if cursor_row >= h {
+                    break;
+                }
                 let line_text = b.line_text(line).unwrap_or_default();
                 cursor_row += wrap_segments(&line_text, b.tab_width, avail).len();
             }
@@ -3632,11 +3905,11 @@ impl Editor {
                         .position(|(start, end)| display_column == *start && *start == *end)
                 })
                 .unwrap_or(cursor_segments.len().saturating_sub(1));
-            cursor_row += if l == b.top {
-                cursor_segment.saturating_sub(top_segment)
-            } else {
-                cursor_segment
-            };
+            if l == b.top {
+                cursor_row += cursor_segment.saturating_sub(top_segment);
+            } else if cursor_row < h {
+                cursor_row += cursor_segment;
+            }
 
             if cursor_row >= h {
                 b.top = l;
@@ -3650,9 +3923,17 @@ impl Editor {
         }
 
         if l < b.top {
-            b.top = if b.top - l == 1 { l } else { l.saturating_sub(h / 2) };
+            b.top = if b.top - l == 1 {
+                l
+            } else {
+                l.saturating_sub(h / 2)
+            };
         } else if l >= b.top + h {
-            b.top = if l + 1 - (b.top + h) == 1 { l + 1 - h } else { l.saturating_sub(h / 2) };
+            b.top = if l + 1 - (b.top + h) == 1 {
+                l + 1 - h
+            } else {
+                l.saturating_sub(h / 2)
+            };
         }
         b.top = b.top.min(b.line_count() - 1);
         let line_text = b.line_text(l).unwrap_or_default();
@@ -3762,7 +4043,9 @@ impl Editor {
             (self.cur, p, b.text(), b.line_count(), b.version)
         };
         let Some(repo) = self.repo_here() else { return };
-        let Some(rel) = git::rel_path(&repo, &path) else { return };
+        let Some(rel) = git::rel_path(&repo, &path) else {
+            return;
+        };
         #[cfg(test)]
         {
             let marks = git::line_marks(&repo, &rel, text.as_bytes(), n);
@@ -3775,7 +4058,9 @@ impl Editor {
         }
         #[cfg(not(test))]
         {
-            let Some(root) = repo.workdir().map(Path::to_path_buf) else { return };
+            let Some(root) = repo.workdir().map(Path::to_path_buf) else {
+                return;
+            };
             let (sender, receiver) = mpsc::channel();
             self.git_marks_rx = Some(receiver);
             self.git_marks_stamp = Instant::now();
@@ -3838,7 +4123,10 @@ impl Editor {
                 Some(Ok(event)) => event,
                 Some(Err(TryRecvError::Empty)) | None => break,
                 Some(Err(TryRecvError::Disconnected)) => {
-                    self.finish_current_run(Err("command process ended unexpectedly".to_string()), false);
+                    self.finish_current_run(
+                        Err("command process ended unexpectedly".to_string()),
+                        false,
+                    );
                     return true;
                 }
             };
@@ -3860,7 +4148,11 @@ impl Editor {
         let root = self.run_dir.clone().unwrap_or_else(|| self.cwd.clone());
         let meta = command_location(&line, &root);
         self.run_output.push(line.clone());
-        let Some(index) = self.bufs.iter().position(|buffer| buffer.kind == BufKind::Run) else {
+        let Some(index) = self
+            .bufs
+            .iter()
+            .position(|buffer| buffer.kind == BufKind::Run)
+        else {
             return;
         };
         let buffer = &mut self.bufs[index];
@@ -3868,7 +4160,11 @@ impl Editor {
         buffer.meta.push(meta);
         let cursor = Pos::new(buffer.line_count().saturating_sub(1), 0);
         buffer.cursor = cursor;
-        for window in self.windows.iter_mut().filter(|window| window.buf_idx == index) {
+        for window in self
+            .windows
+            .iter_mut()
+            .filter(|window| window.buf_idx == index)
+        {
             window.cursor = cursor;
         }
     }
@@ -3880,19 +4176,29 @@ impl Editor {
         let root = self.run_dir.take().unwrap_or_else(|| self.cwd.clone());
         let command = self.run_command.clone();
         let output = std::mem::take(&mut self.run_output);
-        let elapsed = self.run_started.take().map(|start| start.elapsed()).unwrap_or_default();
+        let elapsed = self
+            .run_started
+            .take()
+            .map(|start| start.elapsed())
+            .unwrap_or_default();
         self.finish_run(result, &output, &root, &command, elapsed, stopped);
     }
 
     fn update_run_elapsed(&mut self) -> bool {
-        let Some(started) = self.run_started else { return false };
+        let Some(started) = self.run_started else {
+            return false;
+        };
         let elapsed_tenths = (started.elapsed().as_millis() / 100) as u64;
         if elapsed_tenths == self.run_elapsed_tenths {
             return false;
         }
         self.run_elapsed_tenths = elapsed_tenths;
 
-        let Some(index) = self.bufs.iter().position(|buffer| buffer.kind == BufKind::Run) else {
+        let Some(index) = self
+            .bufs
+            .iter()
+            .position(|buffer| buffer.kind == BufKind::Run)
+        else {
             return false;
         };
         if self.bufs[index].line_count() > 2 {
@@ -4022,7 +4328,9 @@ impl Editor {
             if let Mode::Prompt(prompt) = &mut self.mode {
                 let choices = prompt.choices.get_or_insert_with(Vec::new);
                 choices.extend(paths.iter().cloned());
-                prompt.lower.extend(paths.iter().map(|path| path.to_lowercase()));
+                prompt
+                    .lower
+                    .extend(paths.iter().map(|path| path.to_lowercase()));
                 prompt.update();
                 redraw = true;
             }
@@ -4225,27 +4533,34 @@ impl Editor {
         let Some(candidate) = self.completion.items.get(self.completion.selected).cloned() else {
             return;
         };
-        let replacement = self.completion.lsp_items.get(&candidate).and_then(|item| {
-            if let Some(range) = item.pointer("/textEdit/range")
-                && let Some((edit_start, edit_end)) = lsp_range_positions(self.buf(), range)
-            {
-                start = edit_start;
-                end = edit_end;
-            } else if let Some(range) = item.pointer("/textEdit/replace")
-                && let Some((edit_start, edit_end)) = lsp_range_positions(self.buf(), range)
-            {
-                start = edit_start;
-                end = edit_end;
-            }
-            item.pointer("/textEdit/newText")
-                .or_else(|| {
-                    item.get("insertText").filter(|_| {
-                        item.get("insertTextFormat").and_then(serde_json::Value::as_u64) != Some(2)
+        let replacement = self
+            .completion
+            .lsp_items
+            .get(&candidate)
+            .and_then(|item| {
+                if let Some(range) = item.pointer("/textEdit/range")
+                    && let Some((edit_start, edit_end)) = lsp_range_positions(self.buf(), range)
+                {
+                    start = edit_start;
+                    end = edit_end;
+                } else if let Some(range) = item.pointer("/textEdit/replace")
+                    && let Some((edit_start, edit_end)) = lsp_range_positions(self.buf(), range)
+                {
+                    start = edit_start;
+                    end = edit_end;
+                }
+                item.pointer("/textEdit/newText")
+                    .or_else(|| {
+                        item.get("insertText").filter(|_| {
+                            item.get("insertTextFormat")
+                                .and_then(serde_json::Value::as_u64)
+                                != Some(2)
+                        })
                     })
-                })
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-        }).unwrap_or_else(|| candidate.clone());
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| candidate.clone());
         if self.completion.original.is_none() {
             let original_cursor = self.buf().cursor;
             let original = self.buf().text_in(start, end);
@@ -4290,7 +4605,8 @@ impl Editor {
             return;
         }
         let range = (Pos::new(cursor.line, start), Pos::new(cursor.line, end));
-        let keep_selection = self.completion.prefix == prefix && self.completion.range == Some(range);
+        let keep_selection =
+            self.completion.prefix == prefix && self.completion.range == Some(range);
         let previous_selection = self.completion.selected;
         let current_language = self.buf().hl.name.clone();
 
@@ -4298,9 +4614,7 @@ impl Editor {
         let mut scores: HashMap<String, i32> = self
             .completion_project_words
             .iter()
-            .filter(|(word, _)| {
-                word.starts_with(&prefix) && word.as_str() != prefix.as_str()
-            })
+            .filter(|(word, _)| word.starts_with(&prefix) && word.as_str() != prefix.as_str())
             .map(|(word, count)| (word.clone(), 10 + (*count).min(10) as i32))
             .collect();
 
@@ -4331,7 +4645,10 @@ impl Editor {
 
         for (index, candidate_buffer) in self.bufs.iter().enumerate() {
             if candidate_buffer.kind != BufKind::File
-                || !candidate_buffer.hl.name.eq_ignore_ascii_case(&current_language)
+                || !candidate_buffer
+                    .hl
+                    .name
+                    .eq_ignore_ascii_case(&current_language)
             {
                 continue;
             }
@@ -4365,7 +4682,10 @@ impl Editor {
 
         let mut items: Vec<(String, i32)> = scores.into_iter().collect();
         items.sort_by(|(a, score_a), (b, score_b)| {
-            score_b.cmp(score_a).then(a.len().cmp(&b.len())).then(a.cmp(b))
+            score_b
+                .cmp(score_a)
+                .then(a.len().cmp(&b.len()))
+                .then(a.cmp(b))
         });
         self.completion.items = items.into_iter().take(5).map(|(word, _)| word).collect();
         self.completion.selected = if keep_selection {
@@ -4409,12 +4729,16 @@ impl Editor {
             .take(1_000)
         {
             let path = root.join(relative_path);
-            let Ok(metadata) = std::fs::metadata(&path) else { continue };
+            let Ok(metadata) = std::fs::metadata(&path) else {
+                continue;
+            };
             let size = metadata.len() as usize;
             if size > 256 * 1024 || bytes_read + size > 8 * 1024 * 1024 {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(path) else { continue };
+            let Ok(text) = std::fs::read_to_string(path) else {
+                continue;
+            };
             bytes_read += text.len();
             collect_completion_words(&text, &mut words);
         }
@@ -4436,7 +4760,11 @@ impl Editor {
             return false;
         }
 
-        if self.project_tree.as_ref().is_some_and(|tree| tree.pending == "g") {
+        if self
+            .project_tree
+            .as_ref()
+            .is_some_and(|tree| tree.pending == "g")
+        {
             if let Some(tree) = self.project_tree.as_mut() {
                 tree.pending.clear();
                 if name == "g" {
@@ -4481,7 +4809,8 @@ impl Editor {
                         self.toggle_project_tree_directory(&entry.path);
                     } else if let Some(parent) = entry.path.parent()
                         && let Some(tree) = self.project_tree.as_mut()
-                        && let Some(index) = tree.entries.iter().position(|item| item.path == parent)
+                        && let Some(index) =
+                            tree.entries.iter().position(|item| item.path == parent)
                     {
                         tree.cursor = index;
                         self.fix_project_tree_scroll();
@@ -4666,7 +4995,9 @@ impl Editor {
                     if ev.row == 0 {
                         return;
                     }
-                    let Some(tree) = self.project_tree.as_mut() else { return };
+                    let Some(tree) = self.project_tree.as_mut() else {
+                        return;
+                    };
                     let line = tree.top + ev.row.saturating_sub(1) as usize;
                     if line >= tree.entries.len() {
                         return;
@@ -4702,7 +5033,8 @@ impl Editor {
         );
         let mut win_rects = Vec::new();
         let mut separators = Vec::new();
-        self.win_tree.compute_rects(win_area, &mut win_rects, &mut separators);
+        self.win_tree
+            .compute_rects(win_area, &mut win_rects, &mut separators);
 
         if ev.kind == MouseEventKind::Drag(MouseButton::Left) {
             if let Some(resize) = &self.mouse_resize {
@@ -4723,9 +5055,9 @@ impl Editor {
 
         if ev.kind == MouseEventKind::Down(MouseButton::Left) {
             let mut path = Vec::new();
-            if let Some((path, dir, area)) =
-                self.win_tree
-                    .split_at(win_area, ev.column, ev.row, &mut path)
+            if let Some((path, dir, area)) = self
+                .win_tree
+                .split_at(win_area, ev.column, ev.row, &mut path)
             {
                 self.mouse_resize = Some(MouseResize { path, dir, area });
                 return;
@@ -4733,13 +5065,24 @@ impl Editor {
             self.mouse_resize = None;
         }
 
-        let found = win_rects.iter().find(|(_, r)| {
-            ev.column >= r.x && ev.column < r.x + r.width && ev.row >= r.y && ev.row < r.y + r.height
-        }).copied();
+        let found = win_rects
+            .iter()
+            .find(|(_, r)| {
+                ev.column >= r.x
+                    && ev.column < r.x + r.width
+                    && ev.row >= r.y
+                    && ev.row < r.y + r.height
+            })
+            .copied();
 
-        let Some((target_win_id, rect)) = found else { return };
+        let Some((target_win_id, rect)) = found else {
+            return;
+        };
 
-        if matches!(ev.kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown) {
+        if matches!(
+            ev.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        ) {
             if target_win_id == self.active_win_id && self.buf().kind == BufKind::Image {
                 let b = self.buf_mut();
                 if ev.kind == MouseEventKind::ScrollUp {
@@ -4762,9 +5105,17 @@ impl Editor {
                         self.next_line();
                     }
                 }
-            } else if let Some(window) = self.windows.iter_mut().find(|window| window.id == target_win_id) {
-                let Some(buffer) = self.bufs.get(window.buf_idx) else { return };
-                let max_top = buffer.line_count().saturating_sub((rect.height as usize).saturating_sub(1));
+            } else if let Some(window) = self
+                .windows
+                .iter_mut()
+                .find(|window| window.id == target_win_id)
+            {
+                let Some(buffer) = self.bufs.get(window.buf_idx) else {
+                    return;
+                };
+                let max_top = buffer
+                    .line_count()
+                    .saturating_sub((rect.height as usize).saturating_sub(1));
                 window.top = if ev.kind == MouseEventKind::ScrollUp {
                     window.top.saturating_sub(3)
                 } else {
@@ -4774,10 +5125,7 @@ impl Editor {
             return;
         }
 
-        let activates_window = matches!(
-            ev.kind,
-            MouseEventKind::Down(MouseButton::Left)
-        );
+        let activates_window = matches!(ev.kind, MouseEventKind::Down(MouseButton::Left));
         if activates_window && self.project_tree_open {
             self.project_tree_focused = false;
         }
@@ -4849,8 +5197,16 @@ impl Editor {
                     let b = self.buf();
                     let top = b.top;
                     let target_line = (top + click_rel_y).min(b.line_count().saturating_sub(1));
-                    let gm = if b.kind == BufKind::File && b.git_tracked { 1 } else { 0 };
-                    let gl = if self.line_numbers { b.line_count().to_string().len() + 1 } else { 0 };
+                    let gm = if b.kind == BufKind::File && b.git_tracked {
+                        1
+                    } else {
+                        0
+                    };
+                    let gl = if self.line_numbers {
+                        b.line_count().to_string().len() + 1
+                    } else {
+                        0
+                    };
                     let gutter = (gm + gl) as u16;
                     let text_rel_x = ev.column.saturating_sub(rect.x + gutter) as usize;
                     let target_d = b.left + text_rel_x;
@@ -4858,7 +5214,10 @@ impl Editor {
                     let target_col = col_from_display(&line_str, target_d, b.tab_width);
                     let new_pos = Pos::new(target_line, target_col);
 
-                    if self.vim_mode == VimMode::Visual || self.vim_mode == VimMode::VisualLine || self.vim_mode == VimMode::VisualBlock {
+                    if self.vim_mode == VimMode::Visual
+                        || self.vim_mode == VimMode::VisualLine
+                        || self.vim_mode == VimMode::VisualBlock
+                    {
                         self.buf_mut().cursor = new_pos;
                     } else {
                         self.buf_mut().cursor = new_pos;
@@ -4874,8 +5233,16 @@ impl Editor {
                     let b = self.buf();
                     let top = b.top;
                     let target_line = (top + click_rel_y).min(b.line_count().saturating_sub(1));
-                    let gm = if b.kind == BufKind::File && b.git_tracked { 1 } else { 0 };
-                    let gl = if self.line_numbers { b.line_count().to_string().len() + 1 } else { 0 };
+                    let gm = if b.kind == BufKind::File && b.git_tracked {
+                        1
+                    } else {
+                        0
+                    };
+                    let gl = if self.line_numbers {
+                        b.line_count().to_string().len() + 1
+                    } else {
+                        0
+                    };
                     let gutter = (gm + gl) as u16;
                     let text_rel_x = ev.column.saturating_sub(rect.x + gutter) as usize;
                     let target_d = b.left + text_rel_x;
@@ -4913,7 +5280,9 @@ impl Editor {
                 (_, Some(c)) => Some(c),
                 ("RET", _) => Some('\n'),
                 ("TAB", _) => Some('\t'),
-                (n, _) if n.starts_with("C-") && n.len() == 3 => Some((n.as_bytes()[2] & 0x1f) as char),
+                (n, _) if n.starts_with("C-") && n.len() == 3 => {
+                    Some((n.as_bytes()[2] & 0x1f) as char)
+                }
                 _ => None,
             };
             if let Some(c) = c {
@@ -4939,7 +5308,11 @@ impl Editor {
         }
         // numeric argument digits after C-u / M-digit
         if let Some(d) = digit_of(&name, self.arg.is_some() && self.arg_typing, ch) {
-            let base = if self.arg_digits { self.arg.unwrap_or(0) } else { 0 };
+            let base = if self.arg_digits {
+                self.arg.unwrap_or(0)
+            } else {
+                0
+            };
             self.arg = Some((base * 10 + d).min(100_000));
             self.arg_typing = true;
             self.arg_digits = true;
@@ -4973,7 +5346,11 @@ impl Editor {
             self.say(format!("[No match] {name}"));
             return;
         };
-        let n = if name == "universal-argument" { 1 } else { self.arg.take().unwrap_or(1).clamp(1, 100_000) };
+        let n = if name == "universal-argument" {
+            1
+        } else {
+            self.arg.take().unwrap_or(1).clamp(1, 100_000)
+        };
         if name != "universal-argument" {
             self.arg_typing = false;
             self.arg_digits = false;
@@ -4982,7 +5359,10 @@ impl Editor {
         if !self.buf().is_undo_grouping() && !(is_ins && self.last_cmd == "self-insert-command") {
             self.buf_mut().group += 1;
         }
-        if !matches!(name, "next-line" | "previous-line" | "scroll-up-command" | "scroll-down-command") {
+        if !matches!(
+            name,
+            "next-line" | "previous-line" | "scroll-up-command" | "scroll-down-command"
+        ) {
             self.buf_mut().goal = None;
         }
         self.this_kill = false;
@@ -5098,16 +5478,20 @@ impl Editor {
                     .map(|index| commit.cursor + index)
                     .unwrap_or(commit.text.len());
             }
-            "C-b" | "<left>" => commit.cursor = commit.text[..commit.cursor]
-                .char_indices()
-                .next_back()
-                .map(|(index, _)| index)
-                .unwrap_or(0),
-            "C-f" | "<right>" => commit.cursor = commit.text[commit.cursor..]
-                .chars()
-                .next()
-                .map(|character| commit.cursor + character.len_utf8())
-                .unwrap_or(commit.text.len()),
+            "C-b" | "<left>" => {
+                commit.cursor = commit.text[..commit.cursor]
+                    .char_indices()
+                    .next_back()
+                    .map(|(index, _)| index)
+                    .unwrap_or(0)
+            }
+            "C-f" | "<right>" => {
+                commit.cursor = commit.text[commit.cursor..]
+                    .chars()
+                    .next()
+                    .map(|character| commit.cursor + character.len_utf8())
+                    .unwrap_or(commit.text.len())
+            }
             _ => {
                 if let Some(c) = key.ch {
                     commit.text.insert(commit.cursor, c);
@@ -5232,16 +5616,26 @@ impl Editor {
                 Some(i) => (p.input[..=i].to_string(), p.input[i + 1..].to_string()),
                 None => (String::new(), p.input.clone()),
             };
-            let dir = if dir_part.is_empty() { self.cwd.clone() } else { self.norm_path(&dir_part) };
+            let dir = if dir_part.is_empty() {
+                self.cwd.clone()
+            } else {
+                self.norm_path(&dir_part)
+            };
             let mut names: Vec<String> = std::fs::read_dir(&dir)
                 .map(|rd| {
                     rd.flatten()
                         .filter_map(|e| {
                             let n = e.file_name().to_string_lossy().to_string();
-                            if !n.starts_with(&prefix) || (n.starts_with('.') && !prefix.starts_with('.')) {
+                            if !n.starts_with(&prefix)
+                                || (n.starts_with('.') && !prefix.starts_with('.'))
+                            {
                                 return None;
                             }
-                            Some(if e.path().is_dir() { format!("{n}/") } else { n })
+                            Some(if e.path().is_dir() {
+                                format!("{n}/")
+                            } else {
+                                n
+                            })
                         })
                         .collect()
                 })
@@ -5256,7 +5650,11 @@ impl Editor {
                 p.input = format!("{dir_part}{lcp}");
                 p.cur = p.input.chars().count();
             }
-            p.hint = if names.len() == 1 { vec!["[Sole completion]".into()] } else { names };
+            p.hint = if names.len() == 1 {
+                vec!["[Sole completion]".into()]
+            } else {
+                names
+            };
         } else if p.choices.is_some() && !p.matches.is_empty() {
             let m = p.matches[p.sel.min(p.matches.len() - 1)].clone();
             p.input = m;
@@ -5371,13 +5769,21 @@ impl Editor {
                     self.say(format!("No buffer named {value}"));
                 }
             }
-            PKind::Command => { self.remember_command(value.trim()); self.run(value.trim()); },
+            PKind::Command => {
+                self.remember_command(value.trim());
+                self.run(value.trim());
+            }
             PKind::LspServer => self.lsp_server_selected(&value),
             PKind::LspServerAction { server_id } => self.lsp_server_action(&server_id, &value),
-            PKind::LspRename { path, line, character } =>
-                self.lsp_request_rename(path, line, character, value),
+            PKind::LspRename {
+                path,
+                line,
+                character,
+            } => self.lsp_request_rename(path, line, character, value),
             PKind::LspCodeAction { actions } => {
-                if let Some(index) = value.split_once(':').and_then(|(index, _)| index.parse::<usize>().ok())
+                if let Some(index) = value
+                    .split_once(':')
+                    .and_then(|(index, _)| index.parse::<usize>().ok())
                     && let Some(action) = actions.get(index)
                 {
                     self.lsp_apply_code_action(action.clone());
@@ -5490,7 +5896,11 @@ impl Editor {
                     let result = if is_dir {
                         std::fs::create_dir_all(&path)
                     } else {
-                        std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map(|_| ())
+                        std::fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(&path)
+                            .map(|_| ())
                     };
                     match result {
                         Ok(()) => {
@@ -5510,7 +5920,10 @@ impl Editor {
                     if destination == source {
                         self.say("Rename cancelled: source and destination are identical");
                     } else if path_exists(destination.as_path()) {
-                        self.say(format!("Rename failed: {} already exists", destination.display()));
+                        self.say(format!(
+                            "Rename failed: {} already exists",
+                            destination.display()
+                        ));
                     } else {
                         match std::fs::rename(&source, &destination) {
                             Ok(()) => {
@@ -5529,7 +5942,10 @@ impl Editor {
         let b = &self.bufs[i];
         if b.modified && b.kind == BufKind::File {
             let q = format!("Buffer {} modified; kill anyway? (y or n) ", b.name);
-            self.mode = Mode::YesNo(YesNo { q, act: YAct::KillBuf(i) });
+            self.mode = Mode::YesNo(YesNo {
+                q,
+                act: YAct::KillBuf(i),
+            });
         } else {
             self.kill_buffer_idx(i);
         }
@@ -5540,7 +5956,13 @@ impl Editor {
         self.last_search_forward = forward;
         self.search_highlight = None;
         let origin = self.buf().cursor;
-        self.mode = Mode::ISearch(ISearch { query: String::new(), forward, origin, matched: None, failing: false });
+        self.mode = Mode::ISearch(ISearch {
+            query: String::new(),
+            forward,
+            origin,
+            matched: None,
+            failing: false,
+        });
     }
 
     fn isearch_step(&mut self, s: &mut ISearch, advance: bool) {
@@ -5560,7 +5982,11 @@ impl Editor {
             }
             (false, None) => s.origin,
         };
-        let res = if s.forward { b.find_forward(from, &s.query, wrap) } else { b.find_backward(from, &s.query, wrap) };
+        let res = if s.forward {
+            b.find_forward(from, &s.query, wrap)
+        } else {
+            b.find_backward(from, &s.query, wrap)
+        };
         match res {
             Some((a, e)) => {
                 s.matched = Some((a, e));
@@ -5639,7 +6065,9 @@ impl Editor {
             self.search_history.insert(0, s.query.clone());
             self.search_history.truncate(50);
             let file = ow_config_dir().join("search-history");
-            if let Some(parent) = file.parent() { let _ = std::fs::create_dir_all(parent); }
+            if let Some(parent) = file.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
             let _ = std::fs::write(file, self.search_history.join("\n"));
         }
         let b = self.buf_mut();
@@ -5656,7 +6084,12 @@ impl Editor {
             return;
         }
         self.buf_mut().group += 1;
-        let q = QReplace { from, to, count: 0, cur: None };
+        let q = QReplace {
+            from,
+            to,
+            count: 0,
+            cur: None,
+        };
         self.qr_next(q);
     }
 
@@ -5664,7 +6097,11 @@ impl Editor {
         if q.count > 0 {
             self.buf_mut().end_undo_group();
         }
-        self.say(format!("Replaced {} occurrence{}", q.count, if q.count == 1 { "" } else { "s" }));
+        self.say(format!(
+            "Replaced {} occurrence{}",
+            q.count,
+            if q.count == 1 { "" } else { "s" }
+        ));
     }
 
     fn qr_next(&mut self, mut q: QReplace) {
@@ -5706,7 +6143,9 @@ impl Editor {
                 self.qr_replace_cur(&mut q);
                 loop {
                     let cur = self.buf().cursor;
-                    let Some((a, e)) = self.buf().find_forward(cur, &q.from, false) else { break };
+                    let Some((a, e)) = self.buf().find_forward(cur, &q.from, false) else {
+                        break;
+                    };
                     let b = self.buf_mut();
                     let end = b.replace(a, e, &q.to);
                     b.cursor = end;
@@ -5860,7 +6299,8 @@ impl Editor {
             (BufKind::GitStatus, "x") => self.status_restore_line(),
             (BufKind::GitLog, "g") => self.run("git-log"),
             (BufKind::List, "d") => {
-                if let Some(LineMeta::Buf(n)) = self.buf().meta.get(self.buf().cursor.line).cloned() {
+                if let Some(LineMeta::Buf(n)) = self.buf().meta.get(self.buf().cursor.line).cloned()
+                {
                     if let Some(i) = self.bufs.iter().position(|b| b.name == n) {
                         self.kill_buffer_checked(i);
                     }
@@ -5880,7 +6320,9 @@ impl Editor {
         let found = if down {
             (cur + 1..n).find(|&i| b.line_text(i).is_some_and(|line| is_h(&line)))
         } else {
-            (0..cur).rev().find(|&i| b.line_text(i).is_some_and(|line| is_h(&line)))
+            (0..cur)
+                .rev()
+                .find(|&i| b.line_text(i).is_some_and(|line| is_h(&line)))
         };
         if let Some(i) = found {
             b.cursor = Pos::new(i, 0);
@@ -5889,7 +6331,9 @@ impl Editor {
 
     pub fn visit_line(&mut self) {
         let b = self.buf();
-        let Some(meta) = b.meta.get(b.cursor.line).cloned() else { return };
+        let Some(meta) = b.meta.get(b.cursor.line).cloned() else {
+            return;
+        };
         let root = self.proj_root.clone().unwrap_or_else(|| self.cwd.clone());
         match meta {
             LineMeta::File { path, .. } => self.visit_file_line(&root.join(path), 1),
@@ -5926,7 +6370,6 @@ impl Editor {
             Err(e) => self.say(e),
         }
     }
-
 }
 
 pub(crate) fn line_numbers_enabled() -> Result<bool, String> {
@@ -5954,8 +6397,13 @@ pub(crate) fn set_line_numbers_enabled(enabled: bool) -> Result<(), String> {
 }
 
 pub(crate) fn ow_config_dir() -> PathBuf {
-    if let Some(path) = std::env::var_os("XDG_CONFIG_HOME") { return PathBuf::from(path).join("ow"); }
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("." )).join(".config/ow")
+    if let Some(path) = std::env::var_os("XDG_CONFIG_HOME") {
+        return PathBuf::from(path).join("ow");
+    }
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".config/ow")
 }
 
 // --------------------------------------------------------------- Dired filesystem helpers
@@ -5975,7 +6423,10 @@ fn copy_path_recursive_inner(source: &Path, destination: &Path) -> io::Result<()
         std::os::unix::fs::symlink(target, destination)?;
         #[cfg(windows)]
         {
-            if std::fs::metadata(source).map(|m| m.is_dir()).unwrap_or(false) {
+            if std::fs::metadata(source)
+                .map(|m| m.is_dir())
+                .unwrap_or(false)
+            {
                 std::os::windows::fs::symlink_dir(target, destination)?;
             } else {
                 std::os::windows::fs::symlink_file(target, destination)?;
@@ -6018,17 +6469,29 @@ fn digit_of(name: &str, typing: bool, ch: Option<char>) -> Option<usize> {
     }
     if let Some(r) = name.strip_prefix("M-") {
         if r.len() == 1 {
-            return r.chars().next().and_then(|c| c.to_digit(10)).map(|d| d as usize);
+            return r
+                .chars()
+                .next()
+                .and_then(|c| c.to_digit(10))
+                .map(|d| d as usize);
         }
     }
     None
 }
 
 pub fn common_prefix(v: &[String]) -> String {
-    let Some(first) = v.first() else { return String::new() };
+    let Some(first) = v.first() else {
+        return String::new();
+    };
     let mut end = first.chars().count();
     for s in &v[1..] {
-        end = end.min(first.chars().zip(s.chars()).take_while(|(a, b)| a == b).count());
+        end = end.min(
+            first
+                .chars()
+                .zip(s.chars())
+                .take_while(|(a, b)| a == b)
+                .count(),
+        );
     }
     first.chars().take(end).collect()
 }
@@ -6036,7 +6499,11 @@ pub fn common_prefix(v: &[String]) -> String {
 pub fn display_col(line: &str, col: usize, tab: usize) -> usize {
     let mut d = 0;
     for c in line.chars().take(col) {
-        d += if c == '\t' { tab - d % tab } else { c.width().unwrap_or(0) };
+        d += if c == '\t' {
+            tab - d % tab
+        } else {
+            c.width().unwrap_or(0)
+        };
     }
     d
 }
@@ -6096,14 +6563,23 @@ include!("commands.rs");
 fn is_emacs_motion_key(name: &str) -> bool {
     matches!(
         name,
-        "C-n" | "C-p"
-            | "M-f" | "M-b"
-            | "M-<" | "M->"
-            | "C-v" | "M-v"
-            | "M-m" | "M-{" | "M-}"
-            | "C-<left>" | "C-<right>"
-            | "C-<home>" | "C-<end>"
-            | "<pageup>" | "<pagedown>"
+        "C-n"
+            | "C-p"
+            | "M-f"
+            | "M-b"
+            | "M-<"
+            | "M->"
+            | "C-v"
+            | "M-v"
+            | "M-m"
+            | "M-{"
+            | "M-}"
+            | "C-<left>"
+            | "C-<right>"
+            | "C-<home>"
+            | "C-<end>"
+            | "<pageup>"
+            | "<pagedown>"
     )
 }
 
@@ -6132,9 +6608,31 @@ fn is_completion_source(path: &str) -> bool {
         .to_ascii_lowercase();
     matches!(
         extension.as_str(),
-        "c" | "cc" | "cpp" | "cs" | "dart" | "ex" | "exs" | "go" | "h" | "hpp"
-            | "java" | "js" | "jsx" | "kt" | "lua" | "php" | "py" | "rb" | "rs"
-            | "scala" | "sh" | "swift" | "ts" | "tsx" | "vue" | "zig"
+        "c" | "cc"
+            | "cpp"
+            | "cs"
+            | "dart"
+            | "ex"
+            | "exs"
+            | "go"
+            | "h"
+            | "hpp"
+            | "java"
+            | "js"
+            | "jsx"
+            | "kt"
+            | "lua"
+            | "php"
+            | "py"
+            | "rb"
+            | "rs"
+            | "scala"
+            | "sh"
+            | "swift"
+            | "ts"
+            | "tsx"
+            | "vue"
+            | "zig"
     )
 }
 
@@ -6251,9 +6749,11 @@ mod sql_editor_tests {
                 .unwrap_or(0);
             let mut body = vec![0; content_length];
             reader.read_exact(&mut body).unwrap();
-            assert!(headers
-                .lines()
-                .any(|line| line.eq_ignore_ascii_case("authorization: Bearer test-token")));
+            assert!(
+                headers
+                    .lines()
+                    .any(|line| line.eq_ignore_ascii_case("authorization: Bearer test-token"))
+            );
             assert!(headers.starts_with("POST /items HTTP/1.1"));
             assert_eq!(body, br#"{"name":"test"}"#);
             stream
@@ -6367,7 +6867,8 @@ mod sql_editor_tests {
                 stream.write_all(response).unwrap();
             }
         });
-        let request = Editor::parse_http_request(&format!("GET http://{address}/redirect")).unwrap();
+        let request =
+            Editor::parse_http_request(&format!("GET http://{address}/redirect")).unwrap();
 
         let response = Editor::perform_http_request(
             request,
@@ -6397,13 +6898,13 @@ mod sql_editor_tests {
                 }
                 headers.push_str(&line);
             }
-            assert!(!headers
-                .to_ascii_lowercase()
-                .contains("authorization: bearer"));
+            assert!(
+                !headers
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer")
+            );
             stream
-                .write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
-                )
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
                 .unwrap();
         });
 
@@ -6421,9 +6922,11 @@ mod sql_editor_tests {
                 }
                 headers.push_str(&line);
             }
-            assert!(headers
-                .to_ascii_lowercase()
-                .contains("authorization: bearer test-token"));
+            assert!(
+                headers
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer test-token")
+            );
             let response = format!(
                 "HTTP/1.1 302 Found\r\nLocation: http://{destination_address}/final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             );
@@ -6612,12 +7115,9 @@ mod sql_editor_tests {
         let result_window = editor
             .windows
             .iter()
-            .find(|window| {
-                editor.bufs[window.buf_idx].name == "*SQL results: test-db*"
-            })
+            .find(|window| editor.bufs[window.buf_idx].name == "*SQL results: test-db*")
             .unwrap();
         assert_eq!(result_window.cursor, result_buffer.cursor);
         assert_eq!(result_window.top, result_buffer.top);
     }
 }
-

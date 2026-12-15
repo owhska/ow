@@ -1,13 +1,13 @@
 //! Text buffer: lines of text, cursor/mark, undo/redo, file I/O.
 use crate::syntax::Highlighter;
+use image::DynamicImage;
 use ratatui::style::Style;
-use ropey::Rope;
+use ropey::{Rope, RopeSlice};
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
-use image::DynamicImage;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub struct Pos {
@@ -24,7 +24,10 @@ impl Pos {
 #[derive(Clone, Debug)]
 pub enum LineMeta {
     None,
-    File { path: String, staged: bool },
+    File {
+        path: String,
+        staged: bool,
+    },
     Commit(String),
     Grep {
         path: String,
@@ -134,6 +137,16 @@ pub fn byte_of(s: &str, col: usize) -> usize {
     s.char_indices().nth(col).map(|(i, _)| i).unwrap_or(s.len())
 }
 
+fn line_content(slice: RopeSlice<'_>) -> String {
+    let len = slice.len_chars();
+    let content_len = if len > 0 && slice.char(len - 1) == '\n' {
+        len - 1
+    } else {
+        len
+    };
+    slice.slice(..content_len).to_string()
+}
+
 pub fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -142,10 +155,7 @@ fn end_after(start: Pos, text: &str) -> Pos {
     let nl = text.matches('\n').count();
 
     if nl == 0 {
-        Pos::new(
-            start.line,
-            start.col + text.chars().count(),
-        )
+        Pos::new(start.line, start.col + text.chars().count())
     } else {
         Pos::new(
             start.line + nl,
@@ -303,10 +313,24 @@ impl Buffer {
         buffer.path = Some(path.to_path_buf());
 
         // Check if it's an image
-        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
         let is_image = matches!(
             ext.as_str(),
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tiff" | "tif" | "avif" | "qoi"
+            "png"
+                | "jpg"
+                | "jpeg"
+                | "gif"
+                | "webp"
+                | "bmp"
+                | "ico"
+                | "tiff"
+                | "tif"
+                | "avif"
+                | "qoi"
         );
 
         if is_image {
@@ -435,8 +459,7 @@ impl Buffer {
         if line >= self.line_count() {
             return None;
         }
-        let text = self.text.line(line).to_string();
-        Some(text.strip_suffix('\n').unwrap_or(&text).to_string())
+        Some(line_content(self.text.line(line)))
     }
 
     pub fn line_len(&self, line: usize) -> usize {
@@ -444,7 +467,8 @@ impl Buffer {
             return 0;
         }
         let slice = self.text.line(line);
-        slice.chars().count() - usize::from(slice.chars().last() == Some('\n'))
+        let len = slice.len_chars();
+        len - usize::from(len > 0 && slice.char(len - 1) == '\n')
     }
 
     pub fn clamp(&self, pos: Pos) -> Pos {
@@ -460,9 +484,6 @@ impl Buffer {
     }
 
     pub fn char_at(&self, pos: Pos) -> Option<char> {
-        if pos.col >= self.line_len(pos.line) {
-            return None;
-        }
         if pos.col >= self.line_len(pos.line) {
             return None;
         }
@@ -483,10 +504,7 @@ impl Buffer {
         if pos.col > 0 {
             Some(Pos::new(pos.line, pos.col - 1))
         } else if pos.line > 0 {
-            Some(Pos::new(
-                pos.line - 1,
-                self.line_len(pos.line - 1),
-            ))
+            Some(Pos::new(pos.line - 1, self.line_len(pos.line - 1)))
         } else {
             None
         }
@@ -556,7 +574,8 @@ impl Buffer {
     }
 
     pub fn indent_of(&self, line: usize) -> String {
-        self.line_text(line).unwrap_or_default()
+        self.line_text(line)
+            .unwrap_or_default()
             .chars()
             .take_while(|c| *c == ' ' || *c == '\t')
             .collect()
@@ -579,10 +598,14 @@ impl Buffer {
 
     #[cfg(test)]
     fn refresh_test_lines(&mut self) {
-        self.lines = self.text.lines().map(|line| {
-            let text = line.to_string();
-            text.strip_suffix('\n').unwrap_or(&text).to_string()
-        }).collect();
+        self.lines = self
+            .text
+            .lines()
+            .map(|line| {
+                let text = line.to_string();
+                text.strip_suffix('\n').unwrap_or(&text).to_string()
+            })
+            .collect();
     }
 
     /// The single primitive all edits go through. Returns the end of the
@@ -613,7 +636,11 @@ impl Buffer {
 
         let line_undo = (start.line == end.line && !removed.contains('\n') && !text.contains('\n'))
             .then(|| (start.line, self.line_text(start.line).unwrap_or_default()));
-        let edit_group = if self.grouping { self.group } else { self.group.saturating_add(1) };
+        let edit_group = if self.grouping {
+            self.group
+        } else {
+            self.group.saturating_add(1)
+        };
         let before = self.cursor;
         let end_pos = self.raw_replace(start, end, text);
 
@@ -626,15 +653,20 @@ impl Buffer {
         }
 
         if let Some((line, before_line)) = line_undo {
-            let before = self.line_undo.get(&line)
+            let before = self
+                .line_undo
+                .get(&line)
                 .filter(|undo| undo.group == edit_group)
                 .map(|undo| undo.before.clone())
                 .unwrap_or(before_line);
-            self.line_undo.insert(line, LineUndo {
-                group: edit_group,
-                before,
-                after: self.line_text(line).unwrap_or_default(),
-            });
+            self.line_undo.insert(
+                line,
+                LineUndo {
+                    group: edit_group,
+                    before,
+                    after: self.line_text(line).unwrap_or_default(),
+                },
+            );
         } else {
             self.line_undo.clear();
         }
@@ -653,7 +685,9 @@ impl Buffer {
     }
 
     pub fn restore_line(&mut self, line: usize) -> bool {
-        let Some(undo) = self.line_undo.get(&line) else { return false };
+        let Some(undo) = self.line_undo.get(&line) else {
+            return false;
+        };
         if undo.after != self.line_text(line).unwrap_or_default() || undo.before == undo.after {
             return false;
         }
@@ -698,11 +732,7 @@ impl Buffer {
         // the loop remains correct if grouped edits are ever reintroduced.
         let mut batch = Vec::new();
 
-        while self
-            .undo
-            .last()
-            .is_some_and(|edit| edit.group == group)
-        {
+        while self.undo.last().is_some_and(|edit| edit.group == group) {
             batch.push(self.undo.pop().unwrap());
         }
 
@@ -737,11 +767,7 @@ impl Buffer {
         // in chronological order, but popping yields newest-first order.
         let mut batch = Vec::new();
 
-        while self
-            .redo
-            .last()
-            .is_some_and(|edit| edit.group == group)
-        {
+        while self.redo.last().is_some_and(|edit| edit.group == group) {
             batch.push(self.redo.pop().unwrap());
         }
 
@@ -782,7 +808,8 @@ impl Buffer {
         from: usize,
         backward_before: Option<usize>,
     ) -> Option<usize> {
-        let chars: Vec<char> = self.line_text(line)?
+        let chars: Vec<char> = self
+            .line_text(line)?
             .chars()
             .map(|c| Self::fold(c, case_sensitive))
             .collect();
@@ -825,10 +852,7 @@ impl Buffer {
             if let Some(column) =
                 self.find_in_line(line, &query, case_sensitive, start_column, None)
             {
-                return Some((
-                    Pos::new(line, column),
-                    Pos::new(line, column + query.len()),
-                ));
+                return Some((Pos::new(line, column), Pos::new(line, column + query.len())));
             }
         }
 
@@ -863,13 +887,8 @@ impl Buffer {
                 usize::MAX
             };
 
-            if let Some(column) =
-                self.find_in_line(line, &query, case_sensitive, 0, Some(limit))
-            {
-                return Some((
-                    Pos::new(line, column),
-                    Pos::new(line, column + query.len()),
-                ));
+            if let Some(column) = self.find_in_line(line, &query, case_sensitive, 0, Some(limit)) {
+                return Some((Pos::new(line, column), Pos::new(line, column + query.len())));
             }
         }
 
@@ -880,23 +899,17 @@ impl Buffer {
     pub fn line_styles(&mut self, line: usize) -> Option<Arc<[Style]>> {
         let text = &self.text;
         self.hl.line_styles_with(self.line_count(), line, |index| {
-            let line = text.line(index).to_string();
-            Some(line.strip_suffix('\n').unwrap_or(&line).to_string())
+            Some(line_content(text.line(index)))
         })
     }
 
-    pub fn line_styles_from(
-        &mut self,
-        start_line: usize,
-        line: usize,
-    ) -> Option<Arc<[Style]>> {
+    pub fn line_styles_from(&mut self, start_line: usize, line: usize) -> Option<Arc<[Style]>> {
         let relative_line = line.checked_sub(start_line)?;
         let line_count = self.line_count().saturating_sub(start_line);
         let text = &self.text;
         self.hl
             .line_styles_with(line_count, relative_line, |index| {
-                let line = text.line(start_line + index).to_string();
-                Some(line.strip_suffix('\n').unwrap_or(&line).to_string())
+                Some(line_content(text.line(start_line + index)))
             })
     }
 
@@ -921,29 +934,20 @@ mod tests {
         let mut buffer = Buffer::from_text("t", "hello\nworld\n");
 
         buffer.insert(Pos::new(0, 5), ", there\nnew");
-        assert_eq!(
-            buffer.lines,
-            vec!["hello, there", "new", "world"]
-        );
+        assert_eq!(buffer.lines, vec!["hello, there", "new", "world"]);
 
         buffer.delete(Pos::new(0, 0), Pos::new(1, 1));
         assert_eq!(buffer.lines, vec!["ew", "world"]);
 
         assert!(buffer.undo());
-        assert_eq!(
-            buffer.lines,
-            vec!["hello, there", "new", "world"]
-        );
+        assert_eq!(buffer.lines, vec!["hello, there", "new", "world"]);
 
         assert!(buffer.undo());
         assert_eq!(buffer.lines, vec!["hello", "world"]);
 
         assert!(!buffer.modified);
         assert!(buffer.redo());
-        assert_eq!(
-            buffer.lines,
-            vec!["hello, there", "new", "world"]
-        );
+        assert_eq!(buffer.lines, vec!["hello, there", "new", "world"]);
 
         assert_eq!(buffer.text(), "hello, there\nnew\nworld\n");
     }
@@ -977,65 +981,35 @@ mod tests {
         buffer.insert(Pos::new(0, 2), "X");
 
         assert_eq!(buffer.lines[0], "açXaí");
-        assert_eq!(
-            buffer.text_in(Pos::new(0, 1), Pos::new(0, 4)),
-            "çXa"
-        );
+        assert_eq!(buffer.text_in(Pos::new(0, 1), Pos::new(0, 4)), "çXa");
     }
 
     #[test]
     fn search() {
         let buffer = Buffer::from_text("t", "foo Bar\nbaz foo\n");
 
-        let (start, end) = buffer
-            .find_forward(Pos::new(0, 1), "foo", false)
-            .unwrap();
+        let (start, end) = buffer.find_forward(Pos::new(0, 1), "foo", false).unwrap();
         assert_eq!((start, end), (Pos::new(1, 4), Pos::new(1, 7)));
 
-        assert!(buffer
-            .find_forward(Pos::new(1, 5), "foo", false)
-            .is_none());
-        assert!(buffer
-            .find_forward(Pos::new(1, 5), "foo", true)
-            .is_some());
+        assert!(buffer.find_forward(Pos::new(1, 5), "foo", false).is_none());
+        assert!(buffer.find_forward(Pos::new(1, 5), "foo", true).is_some());
 
-        let (start, _) = buffer
-            .find_backward(Pos::new(1, 4), "foo", false)
-            .unwrap();
+        let (start, _) = buffer.find_backward(Pos::new(1, 4), "foo", false).unwrap();
         assert_eq!(start, Pos::new(0, 0));
 
-        assert!(buffer
-            .find_forward(Pos::new(0, 0), "bar", false)
-            .is_some());
-        assert!(buffer
-            .find_forward(Pos::new(0, 0), "bAr", false)
-            .is_none());
+        assert!(buffer.find_forward(Pos::new(0, 0), "bar", false).is_some());
+        assert!(buffer.find_forward(Pos::new(0, 0), "bAr", false).is_none());
     }
 
     #[test]
     fn words() {
         let buffer = Buffer::from_text("t", "foo  bar_baz\nqux\n");
 
-        assert_eq!(
-            buffer.forward_word(Pos::new(0, 0)),
-            Pos::new(0, 3)
-        );
-        assert_eq!(
-            buffer.forward_word(Pos::new(0, 3)),
-            Pos::new(0, 12)
-        );
-        assert_eq!(
-            buffer.forward_word(Pos::new(0, 12)),
-            Pos::new(1, 3)
-        );
-        assert_eq!(
-            buffer.backward_word(Pos::new(0, 12)),
-            Pos::new(0, 5)
-        );
-        assert_eq!(
-            buffer.backward_word(Pos::new(1, 0)),
-            Pos::new(0, 5)
-        );
+        assert_eq!(buffer.forward_word(Pos::new(0, 0)), Pos::new(0, 3));
+        assert_eq!(buffer.forward_word(Pos::new(0, 3)), Pos::new(0, 12));
+        assert_eq!(buffer.forward_word(Pos::new(0, 12)), Pos::new(1, 3));
+        assert_eq!(buffer.backward_word(Pos::new(0, 12)), Pos::new(0, 5));
+        assert_eq!(buffer.backward_word(Pos::new(1, 0)), Pos::new(0, 5));
     }
 
     #[test]
@@ -1044,19 +1018,13 @@ mod tests {
         assert!(buffer.crlf);
         assert_eq!(buffer.lines, vec!["a", "b"]);
 
-        let directory = std::env::temp_dir().join(format!(
-            "mgrs-{}",
-            std::process::id()
-        ));
+        let directory = std::env::temp_dir().join(format!("mgrs-{}", std::process::id()));
 
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("x.txt");
 
         buffer.save(Some(&path)).unwrap();
-        assert_eq!(
-            std::fs::read(&path).unwrap(),
-            b"a\r\nb\r\n"
-        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"a\r\nb\r\n");
 
         std::fs::remove_dir_all(&directory).ok();
     }
@@ -1066,7 +1034,10 @@ mod tests {
         let path = std::env::temp_dir().join(format!(
             "ow-mapped-buffer-{}-{}.txt",
             std::process::id(),
-            SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         std::fs::write(&path, "hello\nworld\n").unwrap();
 

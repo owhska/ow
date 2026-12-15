@@ -1,6 +1,6 @@
 //! ow: a Micro GNU Emacs clone in Rust with built-in git and wide syntax highlighting.
-mod buffer;
 mod ai;
+mod buffer;
 mod clipboard;
 mod editor;
 #[cfg(test)]
@@ -17,13 +17,13 @@ mod terminal;
 mod ui;
 
 use editor::Editor;
+use ratatui::DefaultTerminal;
 use ratatui::crossterm::cursor::SetCursorStyle;
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
     Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
-use ratatui::DefaultTerminal;
 use std::io::{self, Write};
 use std::time::Duration;
 
@@ -44,18 +44,28 @@ Project: C-x p f find file in project, C-x p g grep project, M-g n/p next/prev m
 LSP:     M-x lsp toggle (saved in ~/.config/ow/lsp), M-x lsp-servers install/update;
          SPC v ww workspace symbols, SPC v ca code action, SPC v rr references, SPC v rn rename;
          ]d / d[ next/previous diagnostic; gd definition, K hover, gK signature.
-Theme:   M-x set-theme; persists in ~/.config/ow/theme. OW_THEME=light|dark|<theme> overrides it.
+Theme:   M-x set-theme; persists in ~/.config/ow/theme. OW_THEME=github-dark|<theme> overrides it.
 Format:  M-x toggle-format-on-save; config in ~/.config/ow/formater.";
 
 fn base64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for c in data.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
         out.push(T[(n >> 18) as usize & 63] as char);
         out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -131,7 +141,9 @@ fn main() -> io::Result<()> {
 
     let mut ed = Editor::new();
     let has_files = args.iter().any(|a| !a.starts_with('+'));
-    if !has_files { ed.restore_session(); }
+    if !has_files {
+        ed.restore_session();
+    }
     let mut line: Option<usize> = None;
     let mut first_idx: Option<usize> = None;
     for a in &args {

@@ -3,11 +3,9 @@
 use std::io::Write;
 use std::sync::{LazyLock, Mutex};
 
-static CLIPBOARD: LazyLock<Mutex<Option<arboard::Clipboard>>> = LazyLock::new(|| {
-    Mutex::new(arboard::Clipboard::new().ok())
-});
-static CLIPBOARD_MEMORY: LazyLock<Mutex<Option<String>>> =
-    LazyLock::new(|| Mutex::new(None));
+static CLIPBOARD: LazyLock<Mutex<Option<arboard::Clipboard>>> =
+    LazyLock::new(|| Mutex::new(arboard::Clipboard::new().ok()));
+static CLIPBOARD_MEMORY: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 
 pub fn set_clipboard(text: &str) {
     if let Ok(mut memory) = CLIPBOARD_MEMORY.lock() {
@@ -71,7 +69,10 @@ pub fn get_clipboard() -> Option<String> {
     }
 
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        if let Ok(out) = std::process::Command::new("wl-paste").arg("--no-newline").output() {
+        if let Ok(out) = std::process::Command::new("wl-paste")
+            .arg("--no-newline")
+            .output()
+        {
             if out.status.success() {
                 if let Ok(s) = String::from_utf8(out.stdout) {
                     if !s.is_empty() {
@@ -82,7 +83,10 @@ pub fn get_clipboard() -> Option<String> {
         }
     }
     if std::env::var_os("DISPLAY").is_some() {
-        if let Ok(out) = std::process::Command::new("xclip").args(["-selection", "clipboard", "-o"]).output() {
+        if let Ok(out) = std::process::Command::new("xclip")
+            .args(["-selection", "clipboard", "-o"])
+            .output()
+        {
             if out.status.success() {
                 if let Ok(s) = String::from_utf8(out.stdout) {
                     if !s.is_empty() {
@@ -95,5 +99,8 @@ pub fn get_clipboard() -> Option<String> {
             }
         }
     }
-    CLIPBOARD_MEMORY.lock().ok().and_then(|memory| memory.clone())
+    CLIPBOARD_MEMORY
+        .lock()
+        .ok()
+        .and_then(|memory| memory.clone())
 }
