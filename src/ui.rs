@@ -607,7 +607,8 @@ fn render_window(
     }
 
     let buffer = &mut editor.bufs[window.buf_idx];
-    let line_numbers = editor.line_numbers && buffer.kind != BufKind::Dired;
+    let line_numbers =
+        (editor.line_numbers || editor.relative_line_numbers) && buffer.kind != BufKind::Dired;
 
     let git_gutter_width = if buffer.kind == BufKind::File && buffer.git_tracked {
         1
@@ -900,8 +901,20 @@ fn render_window(
                 }
 
                 if line_number_width > 0 {
-                    let number =
-                        format!("{:>width$} ", line_index + 1, width = line_number_width - 1);
+                    let display_line_number = if editor.relative_line_numbers {
+                        if line_index == cursor.line {
+                            line_index + 1
+                        } else {
+                            line_index.abs_diff(cursor.line)
+                        }
+                    } else {
+                        line_index + 1
+                    };
+                    let number = format!(
+                        "{:>width$} ",
+                        display_line_number,
+                        width = line_number_width - 1
+                    );
                     let number_style = if (is_reverse_theme() || is_vim_vim_theme())
                         && is_active
                         && line_index == cursor.line
@@ -1898,6 +1911,37 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_line_numbers_show_distance_from_cursor_line() {
+        let mut editor = Editor::new();
+        editor.buf_mut().kind = BufKind::File;
+        editor.buf_mut().set_text("first\ncurrent\nlast");
+        editor.buf_mut().cursor = Pos::new(1, 0);
+        editor.line_numbers = false;
+        editor.relative_line_numbers = true;
+
+        let rect = Rect::new(0, 0, 20, 5);
+        let mut frame = ratatui::buffer::Buffer::empty(rect);
+        let mut cursor_position = None;
+        render_window(
+            &mut frame,
+            &mut editor,
+            &Window::new(0, 0),
+            rect,
+            true,
+            None,
+            &mut cursor_position,
+        );
+
+        assert_eq!(frame[(0, 0)].symbol(), "1");
+        assert_eq!(frame[(1, 0)].symbol(), " ");
+        assert_eq!(frame[(2, 0)].symbol(), "f");
+        assert_eq!(frame[(0, 1)].symbol(), "2");
+        assert_eq!(frame[(2, 1)].symbol(), "c");
+        assert_eq!(frame[(0, 2)].symbol(), "1");
+        assert_eq!(frame[(2, 2)].symbol(), "l");
+    }
 
     #[test]
     fn lsp_diagnostics_render_severity_markers_in_the_gutter() {

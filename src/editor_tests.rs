@@ -1605,6 +1605,7 @@ fn describe_bindings_documents_lsp_shortcuts() {
         "SPC v r r",
         "SPC v r n",
         "SPC c f",
+        "M-x toggle-relative-line-numbers",
         "]d / d[",
     ] {
         assert!(

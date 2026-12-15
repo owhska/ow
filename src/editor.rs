@@ -878,6 +878,7 @@ pub struct Editor {
     pub keymap: HashMap<String, &'static str>,
     pub prefixes: HashSet<String>,
     pub line_numbers: bool,
+    pub relative_line_numbers: bool,
     pub wrap: bool,
     pub auto_indent: bool,
     pub cwd: PathBuf,
@@ -938,6 +939,10 @@ impl Editor {
         let line_numbers = line_numbers_enabled().unwrap_or(false);
         #[cfg(test)]
         let line_numbers = false;
+        #[cfg(not(test))]
+        let relative_line_numbers = relative_line_numbers_enabled().unwrap_or(false);
+        #[cfg(test)]
+        let relative_line_numbers = false;
         #[cfg(not(test))]
         let (lsp_enabled, lsp_preference_error) = match crate::lsp::enabled_preference() {
             Ok(enabled) => (enabled, None),
@@ -1036,6 +1041,7 @@ impl Editor {
             keymap,
             prefixes,
             line_numbers,
+            relative_line_numbers,
             wrap: false,
             auto_indent: true,
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
@@ -1109,6 +1115,18 @@ impl Editor {
                 self.say(format!("Line numbers {s}"));
             }
             Err(error) => self.say(format!("Could not update line numbers: {error}")),
+        }
+    }
+
+    pub(crate) fn toggle_relative_line_numbers_cmd(&mut self) {
+        let new_value = !self.relative_line_numbers;
+        match set_relative_line_numbers_enabled(new_value) {
+            Ok(()) => {
+                self.relative_line_numbers = new_value;
+                let state = if new_value { "on" } else { "off" };
+                self.say(format!("Relative line numbers {state}"));
+            }
+            Err(error) => self.say(format!("Could not update relative line numbers: {error}")),
         }
     }
 
@@ -3855,7 +3873,7 @@ impl Editor {
         } else {
             0
         };
-        let ln = if self.line_numbers {
+        let ln = if (self.line_numbers || self.relative_line_numbers) && b.kind != BufKind::Dired {
             b.line_count().to_string().len() + 1
         } else {
             0
@@ -5204,7 +5222,9 @@ impl Editor {
                     } else {
                         0
                     };
-                    let gl = if self.line_numbers {
+                    let gl = if (self.line_numbers || self.relative_line_numbers)
+                        && b.kind != BufKind::Dired
+                    {
                         b.line_count().to_string().len() + 1
                     } else {
                         0
@@ -5240,7 +5260,9 @@ impl Editor {
                     } else {
                         0
                     };
-                    let gl = if self.line_numbers {
+                    let gl = if (self.line_numbers || self.relative_line_numbers)
+                        && b.kind != BufKind::Dired
+                    {
                         b.line_count().to_string().len() + 1
                     } else {
                         0
@@ -6382,6 +6404,30 @@ pub(crate) fn set_line_numbers_enabled(enabled: bool) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| "invalid line-numbers config path".to_string())?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    std::fs::write(&path, enabled.to_string())
+        .map_err(|error| format!("could not save {}: {error}", path.display()))
+}
+
+pub(crate) fn relative_line_numbers_enabled() -> Result<bool, String> {
+    let path = ow_config_dir().join("relative-line-numbers");
+    match std::fs::read_to_string(&path) {
+        Ok(value) => match value.trim() {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            _ => Err(format!("{} must contain `true` or `false`", path.display())),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("could not read {}: {error}", path.display())),
+    }
+}
+
+pub(crate) fn set_relative_line_numbers_enabled(enabled: bool) -> Result<(), String> {
+    let path = ow_config_dir().join("relative-line-numbers");
+    let parent = path
+        .parent()
+        .ok_or_else(|| "invalid relative-line-numbers config path".to_string())?;
     std::fs::create_dir_all(parent)
         .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
     std::fs::write(&path, enabled.to_string())

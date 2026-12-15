@@ -2032,6 +2032,8 @@ impl Editor {
         t.push_str("  SPC X               select directory from home and set workspace root\n");
         t.push_str("  SPC q               close current buffer\n");
         t.push_str("  SPC l w             toggle line wrap\n");
+        t.push_str("  M-x toggle-line-numbers          toggle absolute line numbers\n");
+        t.push_str("  M-x toggle-relative-line-numbers toggle relative line numbers\n");
         t.push_str("  SPC TAB / SPC S-TAB next / previous buffer\n");
         t.push_str("  SPC w w             save buffer\n");
         t.push_str("  SPC w q             close window (or quit if last)\n");
@@ -2399,6 +2401,9 @@ pub static COMMANDS: &[(&str, Cmd)] = &[
     ("lsp-references", |e| e.lsp_references()),
     ("lsp-rename", |e| e.lsp_rename()),
     ("toggle-line-numbers", |e| e.toggle_line_numbers_cmd()),
+    ("toggle-relative-line-numbers", |e| {
+        e.toggle_relative_line_numbers_cmd()
+    }),
     ("auto-indent-mode", |e| {
         e.auto_indent = !e.auto_indent;
         let s = if e.auto_indent { "on" } else { "off" };
