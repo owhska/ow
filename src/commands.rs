@@ -1024,14 +1024,6 @@ impl Editor {
         b.cursor.line = b.cursor.line.saturating_sub(page);
         b.cursor.col = goal.min(b.line_len(b.cursor.line));
     }
-    fn recenter(&mut self) {
-        let h = self.text_h;
-        let b = self.buf_mut();
-        b.top = b.cursor.line.saturating_sub(h / 2);
-    }
-    fn goto_line_cmd(&mut self) {
-        self.start_prompt(Prompt::new("Goto line: ", PKind::Goto, None));
-    }
     fn back_to_indentation(&mut self) {
         let b = self.buf_mut();
         b.cursor.col = b.indent_of(b.cursor.line).chars().count();
@@ -1925,7 +1917,6 @@ impl Editor {
         t.push_str("  u / C-r             undo / redo\n");
         t.push_str("  C-a                 select whole buffer (VisualLine)\n");
         t.push_str("  C-e                 switch to buffer (same as C-x b)\n");
-        t.push_str("  q / @               no Vim macro recording/playback (intentionally unbound)\n");
         t.push_str("  Shift-Left/Right    previous / next buffer\n");
         t.push_str("  H / L               first nonblank / end of line\n\n");
 
@@ -2421,9 +2412,6 @@ pub static BINDINGS: &[(&str, &str)] = &[
     ("C-<end>", "end-of-buffer"),
     ("<pageup>", "scroll-up-command"),
     ("<pagedown>", "scroll-down-command"),
-    ("C-l", "recenter"),
-    ("M-g g", "goto-line"),
-    ("M-g M-g", "goto-line"),
     ("M-g n", "next-error"),
     ("M-g p", "previous-error"),
     ("<delete>", "delete-char"),

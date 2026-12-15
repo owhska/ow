@@ -30,7 +30,6 @@ pub enum PKind {
     Switch,
     Kill,
     Command,
-    Goto,
     Commit {
         amend: bool,
     },
@@ -5794,16 +5793,6 @@ impl Editor {
                     self.lsp_request_workspace_symbols(value);
                 } else {
                     self.say("Workspace symbol query is empty");
-                }
-            }
-            PKind::Goto => {
-                let (l, c) = match value.trim().split_once(':') {
-                    Some((l, c)) => (l, c.parse::<usize>().unwrap_or(1).saturating_sub(1)),
-                    None => (value.trim(), 0),
-                };
-                match l.parse::<usize>() {
-                    Ok(n) => self.goto_line_in_cur(n, c),
-                    Err(_) => self.say("Not a line number"),
                 }
             }
             PKind::Commit { amend } => self.git_commit_now(value.trim(), amend),

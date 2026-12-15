@@ -1612,6 +1612,24 @@ fn describe_bindings_documents_lsp_shortcuts() {
         );
     }
     assert!(help.contains("~/.config/ow/lsp"));
+    for unbound in ["C-l", "M-g g", "M-g M-g", "q / @"] {
+        assert!(
+            !help.contains(unbound),
+            "unbound key listed in describe-bindings: {unbound}"
+        );
+    }
+}
+
+#[test]
+fn every_emacs_binding_has_a_registered_command_handler() {
+    for (key, command) in crate::editor::BINDINGS {
+        assert!(
+            crate::editor::COMMANDS
+                .iter()
+                .any(|(registered, _)| registered == command),
+            "binding {key} has no command handler for {command}"
+        );
+    }
 }
 
 #[test]
