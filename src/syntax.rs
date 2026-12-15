@@ -30,7 +30,10 @@ fn themes() -> &'static ThemeSet {
         ts.themes.insert(CUSTOM.to_string(), custom_theme());
         ts.themes
             .insert(VIM_DEFAULT_LIGHT.to_string(), vim_default_light_theme());
-        ts.themes.insert(SOLAR.to_string(), solar_theme());
+        ts.themes
+            .insert(SOLAR.to_string(), solar_theme(SOLAR, (240, 226, 179)));
+        ts.themes
+            .insert(SKA.to_string(), solar_theme(SKA, (242, 223, 133)));
         ts.themes
             .insert(GITHUB_DARK.to_string(), github_dark_theme());
         ts.themes.insert(BASIC.to_string(), basic_theme());
@@ -216,6 +219,7 @@ pub mod palette {
                 ERROR => (255, 0, 0),
                 INFO => (0, 0, 255),
                 SEL => (224, 224, 208),
+                LINE if super::is_ska_theme() => (242, 223, 133),
                 LINE => (240, 226, 179),
                 _ => rgb,
             }
@@ -290,7 +294,11 @@ pub mod palette {
             } else {
                 Style::default()
                     .fg(super::rgb(64, 64, 64))
-                    .bg(super::rgb(240, 226, 179))
+                    .bg(if super::is_ska_theme() {
+                        super::rgb(242, 223, 133)
+                    } else {
+                        super::rgb(240, 226, 179)
+                    })
             }
         } else if active {
             Style::default().add_modifier(Modifier::REVERSED)
@@ -515,6 +523,7 @@ pub mod palette {
 const CUSTOM: &str = "ow";
 const VIM_DEFAULT_LIGHT: &str = "vim-default-light";
 const SOLAR: &str = "solar";
+const SKA: &str = "ska";
 const GITHUB_DARK: &str = "github-dark";
 const BASIC: &str = "basic";
 const REVERSE: &str = "reverse";
@@ -533,7 +542,12 @@ pub fn is_github_dark_theme() -> bool {
 }
 
 pub fn is_solar_theme() -> bool {
-    active_theme_name() == SOLAR
+    let name = active_theme_name();
+    name == SOLAR || name == SKA
+}
+
+fn is_ska_theme() -> bool {
+    active_theme_name() == SKA
 }
 
 pub fn is_basic_theme() -> bool {
@@ -562,7 +576,11 @@ pub fn terminal_theme_style() -> Option<Style> {
                 .bg(rgb(0xBF, 0xB7, 0xB1)),
         )
     } else if is_solar_theme() {
-        Some(Style::default().fg(Color::Black).bg(rgb(240, 226, 179)))
+        Some(Style::default().fg(Color::Black).bg(if is_ska_theme() {
+            rgb(242, 223, 133)
+        } else {
+            rgb(240, 226, 179)
+        }))
     } else if is_vim_default_light() {
         Some(Style::default().fg(Color::White).bg(Color::Black))
     } else if is_light() {
@@ -717,7 +735,7 @@ fn custom_theme() -> Theme {
     }
 }
 
-fn solar_theme() -> Theme {
+fn solar_theme(name: &str, background: (u8, u8, u8)) -> Theme {
     use syntect::highlighting::{
         Color as C, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings,
     };
@@ -778,13 +796,13 @@ fn solar_theme() -> Theme {
     );
     add("markup.strikethrough", gray, Some(FontStyle::ITALIC));
     Theme {
-        name: Some(SOLAR.to_string()),
+        name: Some(name.to_string()),
         author: Some("ow".to_string()),
         settings: ThemeSettings {
             foreground: Some(black),
-            background: Some(col(240, 226, 179)),
+            background: Some(col(background.0, background.1, background.2)),
             selection: Some(col(224, 224, 208)),
-            line_highlight: Some(col(240, 226, 179)),
+            line_highlight: Some(col(background.0, background.1, background.2)),
             ..Default::default()
         },
         scopes,
@@ -1773,6 +1791,26 @@ impl Highlighter {
         &mut self,
         line_count: usize,
         idx: usize,
+        get_line: impl FnMut(usize) -> Option<String>,
+    ) -> Option<Arc<[Style]>> {
+        self.line_styles_inner(line_count, idx, None, get_line)
+    }
+
+    pub fn line_styles_for_line(
+        &mut self,
+        line_count: usize,
+        idx: usize,
+        line: &str,
+        get_line: impl FnMut(usize) -> Option<String>,
+    ) -> Option<Arc<[Style]>> {
+        self.line_styles_inner(line_count, idx, Some(line), get_line)
+    }
+
+    fn line_styles_inner(
+        &mut self,
+        line_count: usize,
+        idx: usize,
+        current_line: Option<&str>,
         mut get_line: impl FnMut(usize) -> Option<String>,
     ) -> Option<Arc<[Style]>> {
         if matches!(&self.engine, Engine::Plain) || line_count > MAX_LINES {
@@ -1781,7 +1819,12 @@ impl Highlighter {
         if let Some(styles) = self.style_cache.get(&idx) {
             return Some(Arc::clone(styles));
         }
-        let line = get_line(idx)?;
+        let owned_line = if current_line.is_none() {
+            Some(get_line(idx)?)
+        } else {
+            None
+        };
+        let line = current_line.or(owned_line.as_deref())?;
         if line.len() > MAX_LINE {
             return None;
         }
@@ -2267,6 +2310,28 @@ mod tests {
     }
 
     #[test]
+    fn ska_theme_reuses_solar_palette_with_its_own_background() {
+        let theme_set = themes();
+        let names = theme_names();
+        assert!(names.contains(&SKA.to_string()));
+        assert_eq!(resolve_theme_name("ska", theme_set).as_deref(), Some(SKA));
+
+        let solar = &theme_set.themes[SOLAR];
+        let ska = &theme_set.themes[SKA];
+        let expected_background = syntect::highlighting::Color {
+            r: 242,
+            g: 223,
+            b: 133,
+            a: 255,
+        };
+        assert_eq!(ska.settings.background, Some(expected_background));
+        assert_eq!(ska.settings.line_highlight, Some(expected_background));
+        assert_eq!(ska.scopes.len(), solar.scopes.len());
+        assert_eq!(ska.settings.foreground, solar.settings.foreground);
+        assert_eq!(ska.settings.selection, solar.settings.selection);
+    }
+
+    #[test]
     fn github_dark_highlights_markdown_constructs() {
         let syntax = ss().find_syntax_by_extension("md").unwrap();
         let theme = &themes().themes[GITHUB_DARK];
@@ -2413,6 +2478,18 @@ mod tests {
         let updated = h.line_styles(&lines, 0).unwrap();
         assert!(!Arc::ptr_eq(&first, &updated));
         assert_ne!(first[0], updated[0]);
+    }
+
+    #[test]
+    fn line_styles_reuse_the_line_already_loaded_for_rendering() {
+        let mut highlighter = Highlighter::detect(Some(Path::new("a.rs")), "");
+        let line = "fn main() {}";
+        let styles = highlighter
+            .line_styles_for_line(1, 0, line, |_| {
+                panic!("current line should not be loaded again")
+            })
+            .unwrap();
+        assert_eq!(styles.len(), line.chars().count());
     }
 
     #[test]

@@ -896,19 +896,29 @@ impl Buffer {
     }
 
     // ------------------------------------------------------------ styling
-    pub fn line_styles(&mut self, line: usize) -> Option<Arc<[Style]>> {
+    pub fn line_styles_with_text(
+        &mut self,
+        line: usize,
+        current_line: &str,
+    ) -> Option<Arc<[Style]>> {
         let text = &self.text;
-        self.hl.line_styles_with(self.line_count(), line, |index| {
-            Some(line_content(text.line(index)))
-        })
+        self.hl
+            .line_styles_for_line(self.line_count(), line, current_line, |index| {
+                Some(line_content(text.line(index)))
+            })
     }
 
-    pub fn line_styles_from(&mut self, start_line: usize, line: usize) -> Option<Arc<[Style]>> {
+    pub fn line_styles_from_with_text(
+        &mut self,
+        start_line: usize,
+        line: usize,
+        current_line: &str,
+    ) -> Option<Arc<[Style]>> {
         let relative_line = line.checked_sub(start_line)?;
         let line_count = self.line_count().saturating_sub(start_line);
         let text = &self.text;
         self.hl
-            .line_styles_with(line_count, relative_line, |index| {
+            .line_styles_for_line(line_count, relative_line, current_line, |index| {
                 Some(line_content(text.line(start_line + index)))
             })
     }

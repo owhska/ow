@@ -632,9 +632,11 @@ fn render_window(
 
         let line = buffer.line_text(line_index).unwrap_or_default();
         let styles = match kind {
-            BufKind::File | BufKind::GitDiff => buffer.line_styles(line_index),
+            BufKind::File | BufKind::GitDiff => buffer.line_styles_with_text(line_index, &line),
             BufKind::Help if buffer.hl.name == "Markdown" => {
-                let mut styles = buffer.line_styles(line_index).map(|styles| styles.to_vec());
+                let mut styles = buffer
+                    .line_styles_with_text(line_index, &line)
+                    .map(|styles| styles.to_vec());
                 if let Some(styles) = styles.as_mut() {
                     apply_hover_code_syntax(buffer, line_index, styles, &mut hover_code_blocks);
                 }
@@ -645,7 +647,11 @@ fn render_window(
                     .syntax_start_line
                     .is_some_and(|start_line| line_index >= start_line) =>
             {
-                buffer.line_styles_from(buffer.syntax_start_line.unwrap(), line_index)
+                buffer.line_styles_from_with_text(
+                    buffer.syntax_start_line.unwrap(),
+                    line_index,
+                    &line,
+                )
             }
             kind => {
                 let mut styles = special_styles(kind, &line, buffer.meta.get(line_index));
