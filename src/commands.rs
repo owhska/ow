@@ -2019,6 +2019,8 @@ impl Editor {
         t.push_str("  SPC 1-4             jump to quick file 1-4\n");
         t.push_str("  SPC b m / SPC b b   bookmark current file / open bookmarks\n");
         t.push_str("  SPC b d             remove current file from bookmarks\n");
+        t.push_str("  SPC c f             copy current file path\n");
+        t.push_str("  SPC c m             toggle comment\n");
         t.push_str("  SPC SPC             grep in project\n");
         t.push_str("  SPC e               file explorer (Dired)\n");
         t.push_str("  SPC z               toggle left project-tree sidebar (RET expands; files open in new windows)\n");
@@ -2039,6 +2041,7 @@ impl Editor {
         t.push_str("  SPC <arrows>        resize window\n");
         t.push_str("  SPC r r             replace word under cursor\n\n");
         t.push_str("  SPC v d             show diagnostics for the current line\n");
+        t.push_str("  Gutter: E error, W warning, I info, H hint\n");
         t.push_str("  SPC v w w           search workspace symbols\n");
         t.push_str("  SPC v c a           show code actions\n");
         t.push_str("  SPC v r r           list references\n");

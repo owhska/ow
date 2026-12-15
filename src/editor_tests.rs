@@ -1604,6 +1604,7 @@ fn describe_bindings_documents_lsp_shortcuts() {
         "SPC v c a",
         "SPC v r r",
         "SPC v r n",
+        "SPC c f",
         "]d / d[",
     ] {
         assert!(
@@ -1844,6 +1845,27 @@ fn vim_leader_f_matches_project_find_file() {
     e.vim_mode = VimMode::Normal;
     keys(&mut e, "SPC b m");
     assert!(e.vim_pending.is_empty(), "pending: {:?}", e.vim_pending);
+}
+
+#[test]
+fn vim_leader_cf_copies_current_file_path() {
+    let dir = tmpdir("vim-copy-file-path");
+    let path = dir.join("main.rs");
+    std::fs::write(&path, "fn main() {}\n").unwrap();
+
+    let mut e = editor_in(&dir);
+    let index = e.open_path(&path).unwrap();
+    e.switch_to(index);
+    e.vim_mode = VimMode::Normal;
+    keys(&mut e, "SPC c f");
+
+    assert_eq!(
+        crate::clipboard::get_clipboard().as_deref(),
+        Some(path.to_str().unwrap())
+    );
+    assert!(e.vim_pending.is_empty());
+
+    std::fs::remove_dir_all(dir).ok();
 }
 
 #[test]

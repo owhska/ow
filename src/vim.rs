@@ -881,6 +881,7 @@ impl Editor {
                 }
                 _ => self.vim_pending.clear(),
             }
+
         }
         if n == "SPC" {
             self.vim_pending = "SPC".to_string();
@@ -1462,6 +1463,11 @@ impl Editor {
                 "SPC c m" => {
                     self.vim_pending.clear();
                     self.comment_dwim();
+                    return true;
+                }
+                "SPC c f" => {
+                    self.vim_pending.clear();
+                    self.copy_current_file_path();
                     return true;
                 }
 
@@ -2222,6 +2228,16 @@ impl Editor {
         }
 
         false
+    }
+
+    fn copy_current_file_path(&mut self) {
+        let Some(path) = self.buf().path.clone() else {
+            self.say("Current buffer has no file path");
+            return;
+        };
+        let path = path.to_string_lossy().to_string();
+        crate::clipboard::set_clipboard(&path);
+        self.say(format!("Copied file path: {path}"));
     }
 
     fn vim_select_all_occurrences(&mut self) {

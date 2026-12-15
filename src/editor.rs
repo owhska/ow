@@ -853,7 +853,7 @@ pub struct Editor {
     pending_sql_schemas: Vec<PendingSqlSchema>,
     lsp_session: Option<crate::lsp::Session>,
     lsp_ready: bool,
-    lsp_enabled: bool,
+    pub(crate) lsp_enabled: bool,
     lsp_open_documents: HashMap<PathBuf, (usize, u64)>,
     lsp_requests: HashMap<u64, (LspRequestKind, PathBuf)>,
     lsp_completion_requests: HashMap<u64, (PathBuf, usize, Pos, u64)>,

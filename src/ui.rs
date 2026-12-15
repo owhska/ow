@@ -576,6 +576,36 @@ fn render_window(
         None
     };
 
+    let lsp_enabled = editor.lsp_enabled;
+    let diagnostic_path = editor.bufs[window.buf_idx].path.clone();
+    let diagnostic_gutter_width = usize::from(
+        lsp_enabled
+            && editor.bufs[window.buf_idx].kind == BufKind::File
+            && diagnostic_path.is_some(),
+    );
+    let mut diagnostic_lines = HashMap::<usize, u64>::new();
+    if let Some(path) = diagnostic_path.as_ref() {
+        if let Some(diagnostics) = editor.lsp_diagnostics.get(path) {
+            for diagnostic in diagnostics {
+                let Some(line) = diagnostic
+                    .pointer("/range/start/line")
+                    .and_then(serde_json::Value::as_u64)
+                    .map(|line| line as usize)
+                else {
+                    continue;
+                };
+                let severity = diagnostic
+                    .get("severity")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(4);
+                diagnostic_lines
+                    .entry(line)
+                    .and_modify(|current| *current = (*current).min(severity))
+                    .or_insert(severity);
+            }
+        }
+    }
+
     let buffer = &mut editor.bufs[window.buf_idx];
     let line_numbers = editor.line_numbers && buffer.kind != BufKind::Dired;
 
@@ -592,7 +622,9 @@ fn render_window(
         0
     };
 
-    let text_width = (rect.width as usize).saturating_sub(git_gutter_width + line_number_width);
+    let gutter_width = git_gutter_width + diagnostic_gutter_width;
+    let prefix_width = gutter_width + line_number_width;
+    let text_width = (rect.width as usize).saturating_sub(prefix_width);
     let text_height = (rect.height as usize).saturating_sub(1);
 
     let top = if is_active {
@@ -841,12 +873,7 @@ fn render_window(
             let continuation = editor.wrap && segment_index > 0;
 
             if continuation {
-                frame_buffer.set_string(
-                    rect.x,
-                    y,
-                    " ".repeat(git_gutter_width + line_number_width),
-                    Style::default(),
-                );
+                frame_buffer.set_string(rect.x, y, " ".repeat(prefix_width), Style::default());
             } else {
                 if git_gutter_width == 1 {
                     let mark = buffer.git_marks.get(line_index).copied().unwrap_or(0);
@@ -858,6 +885,18 @@ fn render_window(
                         _ => (" ", Style::default()),
                     };
                     frame_buffer.set_string(rect.x, y, character, style);
+                }
+
+                if diagnostic_gutter_width == 1 {
+                    let diagnostic = diagnostic_lines.get(&line_index).copied();
+                    let (character, style) = match diagnostic {
+                        Some(1) => ("E", fg(Color::Red).add_modifier(Modifier::BOLD)),
+                        Some(2) => ("W", fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+                        Some(3) => ("I", Style::default()),
+                        Some(_) => ("H", Style::default()),
+                        None => (" ", Style::default()),
+                    };
+                    frame_buffer.set_string(rect.x + git_gutter_width as u16, y, character, style);
                 }
 
                 if line_number_width > 0 {
@@ -876,16 +915,11 @@ fn render_window(
                     } else {
                         fg(c(DIM))
                     };
-                    frame_buffer.set_string(
-                        rect.x + git_gutter_width as u16,
-                        y,
-                        number,
-                        number_style,
-                    );
+                    frame_buffer.set_string(rect.x + gutter_width as u16, y, number, number_style);
                 }
             }
 
-            let text_x = rect.x + (git_gutter_width + line_number_width) as u16;
+            let text_x = rect.x + prefix_width as u16;
             paint_line(
                 frame_buffer,
                 text_x,
@@ -940,7 +974,7 @@ fn render_window(
                 let segment_start = if editor.wrap { segment_left } else { left };
                 if cursor_column >= segment_start && cursor_column <= segments[segment_index].1 {
                     let x = rect.x
-                        + (git_gutter_width + line_number_width) as u16
+                        + prefix_width as u16
                         + cursor_column.saturating_sub(segment_start) as u16;
                     if x < rect.x + rect.width {
                         frame_buffer.set_string(x, y, " ", cursor_style());
@@ -957,7 +991,7 @@ fn render_window(
                         || (is_last_segment && display_column <= segment_end))
                 {
                     let x = rect.x
-                        + (git_gutter_width + line_number_width) as u16
+                        + prefix_width as u16
                         + display_column.saturating_sub(segment_left) as u16;
                     if x < rect.x + rect.width {
                         *cursor_position = Some((x, y));
@@ -982,13 +1016,13 @@ fn render_window(
                             frame_buffer.set_string(
                                 rect.x,
                                 y,
-                                " ".repeat(git_gutter_width + line_number_width),
+                                " ".repeat(prefix_width),
                                 Style::default(),
                             );
                             let overlays = [(0, completion_line.chars().count(), fg(c(DIM)))];
                             paint_line(
                                 frame_buffer,
-                                rect.x + (git_gutter_width + line_number_width) as u16,
+                                rect.x + prefix_width as u16,
                                 y,
                                 text_width,
                                 segment_left,
@@ -1114,9 +1148,7 @@ fn render_window(
         );
 
         if cursor.line >= top && cursor.line < top + text_height && display_column >= left {
-            let x = rect.x
-                + (git_gutter_width + line_number_width) as u16
-                + (display_column - left) as u16;
+            let x = rect.x + prefix_width as u16 + (display_column - left) as u16;
             let y = rect.y + (cursor.line - top) as u16;
 
             if x < rect.x + rect.width && y < mode_line_y {
@@ -1866,6 +1898,60 @@ pub fn render(frame: &mut Frame, editor: &mut Editor) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lsp_diagnostics_render_severity_markers_in_the_gutter() {
+        let mut editor = Editor::new();
+        let path = Path::new("/tmp/ow-diagnostics.rs").to_path_buf();
+        editor.buf_mut().kind = BufKind::File;
+        editor.buf_mut().path = Some(path.clone());
+        editor
+            .buf_mut()
+            .set_text("error line\nwarning line\ninfo line\nhint line");
+        editor.lsp_enabled = true;
+        editor.lsp_diagnostics.insert(
+            path,
+            vec![
+                serde_json::json!({
+                    "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},
+                    "severity":1
+                }),
+                serde_json::json!({
+                    "range":{"start":{"line":1,"character":0},"end":{"line":1,"character":1}},
+                    "severity":2
+                }),
+                serde_json::json!({
+                    "range":{"start":{"line":2,"character":0},"end":{"line":2,"character":1}},
+                    "severity":3
+                }),
+                serde_json::json!({
+                    "range":{"start":{"line":3,"character":0},"end":{"line":3,"character":1}},
+                    "severity":4
+                }),
+            ],
+        );
+
+        let rect = Rect::new(0, 0, 40, 6);
+        let mut frame = ratatui::buffer::Buffer::empty(rect);
+        let mut cursor_position = None;
+        render_window(
+            &mut frame,
+            &mut editor,
+            &Window::new(0, 0),
+            rect,
+            true,
+            None,
+            &mut cursor_position,
+        );
+
+        assert_eq!(frame[(0, 0)].symbol(), "E");
+        assert_eq!(frame[(0, 0)].style().fg, Some(Color::Red));
+        assert_eq!(frame[(0, 1)].symbol(), "W");
+        assert_eq!(frame[(0, 1)].style().fg, Some(Color::Yellow));
+        assert_eq!(frame[(0, 2)].symbol(), "I");
+        assert_eq!(frame[(0, 3)].symbol(), "H");
+        assert_eq!(frame[(1, 0)].symbol(), "e");
+    }
 
     #[test]
     fn multiline_ai_suggestion_is_previewed_before_following_buffer_lines() {
