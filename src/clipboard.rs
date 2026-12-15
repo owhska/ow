@@ -6,8 +6,14 @@ use std::sync::{LazyLock, Mutex};
 static CLIPBOARD: LazyLock<Mutex<Option<arboard::Clipboard>>> = LazyLock::new(|| {
     Mutex::new(arboard::Clipboard::new().ok())
 });
+static CLIPBOARD_MEMORY: LazyLock<Mutex<Option<String>>> =
+    LazyLock::new(|| Mutex::new(None));
 
 pub fn set_clipboard(text: &str) {
+    if let Ok(mut memory) = CLIPBOARD_MEMORY.lock() {
+        *memory = Some(text.to_string());
+    }
+
     if let Ok(mut guard) = CLIPBOARD.lock() {
         if let Some(cb) = guard.as_mut() {
             let _ = cb.set_text(text);
@@ -46,6 +52,9 @@ pub fn get_clipboard() -> Option<String> {
         if let Some(cb) = guard.as_mut() {
             if let Ok(t) = cb.get_text() {
                 if !t.is_empty() {
+                    if let Ok(mut memory) = CLIPBOARD_MEMORY.lock() {
+                        *memory = Some(t.clone());
+                    }
                     return Some(t);
                 }
             }
@@ -77,11 +86,14 @@ pub fn get_clipboard() -> Option<String> {
             if out.status.success() {
                 if let Ok(s) = String::from_utf8(out.stdout) {
                     if !s.is_empty() {
+                        if let Ok(mut memory) = CLIPBOARD_MEMORY.lock() {
+                            *memory = Some(s.clone());
+                        }
                         return Some(s);
                     }
                 }
             }
         }
     }
-    None
+    CLIPBOARD_MEMORY.lock().ok().and_then(|memory| memory.clone())
 }

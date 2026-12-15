@@ -70,6 +70,7 @@ fn special_styles(
                     paint(2, 3, fg(color).add_modifier(Modifier::BOLD));
                 } else {
                     paint(0, length, fg(color));
+                    paint(2, 3, fg(color).add_modifier(Modifier::BOLD));
                 }
             }
         }
@@ -1288,7 +1289,9 @@ fn render_prompt_results_popup(
     
     for row in 0..panel_height {
         for col in 0..panel_width {
-            buffer.get_mut(x + col, y + row).set_style(body_style);
+            if let Some(cell) = buffer.cell_mut((x + col, y + row)) {
+                cell.set_style(body_style);
+            }
         }
     }
 

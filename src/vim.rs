@@ -1087,9 +1087,11 @@ impl Editor {
         let text = match self.vim_register.take() {
             Some(reg) if matches!(reg, '+' | '*') => crate::clipboard::get_clipboard(),
             Some(reg) => self.vim_registers.get(&reg).cloned(),
-            None => crate::clipboard::get_clipboard()
-                .or_else(|| self.kill_ring.last().cloned())
-                .or_else(|| self.vim_registers.get(&'0').cloned()),
+            None => self.vim_registers
+                .get(&'0')
+                .cloned()
+                .or_else(|| crate::clipboard::get_clipboard())
+                .or_else(|| self.kill_ring.last().cloned()),
         };
         let Some(text) = text else {
             self.say("Register is empty");

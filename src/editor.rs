@@ -816,6 +816,7 @@ pub struct Editor {
     pub text_w: usize,
     pub git: Option<git::Info>,
     pub git_stamp: Instant,
+    git_marks_stamp: Instant,
     merge_resolution: Option<MergeResolution>,
     pub keymap: HashMap<String, &'static str>,
     pub prefixes: HashSet<String>,
@@ -972,6 +973,7 @@ impl Editor {
             text_w: 80,
             git: None,
             git_stamp: Instant::now(),
+            git_marks_stamp: Instant::now(),
             merge_resolution: None,
             disk_stamp: Instant::now(),
             keymap,
@@ -3714,6 +3716,7 @@ impl Editor {
         b.git_tracked = marks.is_some();
         b.git_marks = marks.unwrap_or_default();
         b.git_marks_version = version;
+        self.git_marks_stamp = Instant::now();
     }
 
     fn poll_run(&mut self) -> bool {
@@ -3833,6 +3836,7 @@ impl Editor {
             && b.kind == BufKind::File
             && b.path.is_some()
             && b.git_marks_version != b.version
+            && self.git_marks_stamp.elapsed() >= Duration::from_millis(150)
         {
             self.refresh_marks();
             redraw = true;
