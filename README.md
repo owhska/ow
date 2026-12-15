@@ -37,7 +37,7 @@ cargo fmt                  # formatar o código
 
 ## Edição
 
-O modo Vim controla navegação e edição modal; os comandos Emacs oferecem busca, buffers, arquivos, janelas e execução de comandos. `C-h b` lista os atalhos.
+O modo Vim controla navegação e edição modal; os comandos Emacs oferecem busca, buffers, arquivos, janelas e execução de comandos. Use `C-h b` no editor para consultar e aprender os atalhos disponíveis.
 
 | Teclas | Ação |
 |---|---|
