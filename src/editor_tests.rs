@@ -671,6 +671,28 @@ fn project_grep_preview_includes_twelve_lines_before_and_after_match() {
 }
 
 #[test]
+fn git_status_supports_popup_and_one_line_commits() {
+    let dir = tmpdir("git-two-commit-modes");
+    let repo = git2::Repository::init(&dir).unwrap();
+    let mut cfg = repo.config().unwrap();
+    cfg.set_str("user.name", "T").unwrap();
+    cfg.set_str("user.email", "t@e.x").unwrap();
+    std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+
+    let mut e = editor_in(&dir);
+    keys(&mut e, "C-x g");
+    keys(&mut e, "s");
+    keys(&mut e, "m one-line RET");
+    assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().summary().unwrap(), Some("one-line"));
+
+    std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+    keys(&mut e, "g u s");
+    keys(&mut e, "c popup SPC commit M-RET");
+    assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().summary().unwrap(), Some("popup commit"));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn git_workflow_through_the_editor() {
     let dir = tmpdir("git");
     let repo = git2::Repository::init(&dir).unwrap();

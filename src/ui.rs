@@ -1454,7 +1454,7 @@ fn render_commit_editor_popup(
         buffer.set_string(x + width - 1, screen_y, "│", border_style);
     }
 
-    let footer = " C-c C-c commit   C-g cancel ";
+    let footer = " C-c C-c / M-RET commit   C-g cancel ";
     buffer.set_string(x, y + height - 2, format!("├{}┤", "─".repeat(inner_width)), border_style);
     buffer.set_string(x + 1, y + height - 1, " ".repeat(inner_width), body_style);
     buffer.set_string(

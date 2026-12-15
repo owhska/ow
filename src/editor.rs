@@ -31,6 +31,7 @@ pub enum PKind {
     Kill,
     Command,
     Goto,
+    Commit { amend: bool },
     Checkout,
     Run,
     ProjFile,
@@ -5049,7 +5050,17 @@ impl Editor {
         }
         match key.name.as_str() {
             "C-c" => commit.submit_pending = true,
-            "RET" | "M-RET" | "C-M-RET" | "C-RET" => {
+            "M-RET" => {
+                commit.submit_pending = false;
+                let message = commit.text.trim().to_string();
+                self.mode = Mode::Normal;
+                if message.is_empty() {
+                    self.say("Empty commit message: aborted");
+                } else {
+                    self.git_commit_now(&message, commit.amend);
+                }
+            }
+            "RET" => {
                 commit.text.insert(commit.cursor, '\n');
                 commit.cursor += 1;
             }
@@ -5388,6 +5399,7 @@ impl Editor {
                     Err(_) => self.say("Not a line number"),
                 }
             }
+            PKind::Commit { amend } => self.git_commit_now(value.trim(), amend),
             PKind::Checkout => self.git_checkout_now(value.trim()),
             PKind::Run => self.run_now(&value),
             PKind::ProjFile => self.project_open(&value),
@@ -5838,6 +5850,8 @@ impl Editor {
             (BufKind::GitStatus, "D") => self.run("git-diff"),
             (BufKind::GitStatus, "c") => self.run("git-commit"),
             (BufKind::GitStatus, "C") => self.run("git-commit-amend"),
+            (BufKind::GitStatus, "m") => self.git_commit_prompt_cmd(false),
+            (BufKind::GitStatus, "M") => self.git_commit_prompt_cmd(true),
             (BufKind::GitStatus, "l") => self.run("git-log"),
             (BufKind::GitStatus, "P") => self.run("git-push"),
             (BufKind::GitStatus, "F") => self.run("git-pull"),

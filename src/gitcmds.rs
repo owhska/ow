@@ -74,7 +74,7 @@ impl Editor {
         push(
             &mut t,
             &mut m,
-            " s stage  u unstage  RET visit  d diff  D diff all  c commit  C amend  l log  b branch  x discard  P push  F pull  g refresh  q quit".into(),
+            " s stage  u unstage  RET visit  d diff  D diff all  c popup commit  C popup amend  m one-line commit  M one-line amend  l log  b branch  x discard  P push  F pull  g refresh  q quit".into(),
             LineMeta::None,
         );
         Ok((t, m))
@@ -360,6 +360,26 @@ impl Editor {
         }
     }
 
+    fn git_commit_prompt_cmd(&mut self, amend: bool) {
+        let Some(repo) = self.need_repo() else { return };
+        let info = git::info(&repo);
+        if !amend && info.staged == 0 {
+            self.say("Nothing staged (C-x v a stages this file, C-x g opens the status buffer)");
+            return;
+        }
+        let pre = if amend {
+            repo.head()
+                .ok()
+                .and_then(|h| h.peel_to_commit().ok())
+                .and_then(|c| c.summary().ok().flatten().map(|s| s.to_string()))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let label = if amend { "Amend message: " } else { "Commit message: " };
+        self.start_prompt(Prompt::new(label, PKind::Commit { amend }, None).with_input(&pre));
+    }
+
     fn git_commit_cmd(&mut self, amend: bool) {
         let Some(repo) = self.need_repo() else { return };
         let info = git::info(&repo);
@@ -383,7 +403,7 @@ impl Editor {
             amend,
             submit_pending: false,
         });
-        self.say("C-c C-c commit  |  C-g cancel  |  RET new line");
+        self.say("C-c C-c or M-RET commit  |  C-g cancel  |  RET new line");
     }
 
     fn git_commit_now(&mut self, msg: &str, amend: bool) {
