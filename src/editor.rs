@@ -5059,6 +5059,7 @@ impl Editor {
                 } else {
                     self.git_commit_now(&message, commit.amend);
                 }
+                return;
             }
             "RET" => {
                 commit.text.insert(commit.cursor, '\n');

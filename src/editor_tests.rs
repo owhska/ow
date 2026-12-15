@@ -688,6 +688,7 @@ fn git_status_supports_popup_and_one_line_commits() {
     std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
     keys(&mut e, "g u s");
     keys(&mut e, "c popup SPC commit M-RET");
+    assert!(matches!(e.mode, Mode::Normal));
     assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().summary().unwrap(), Some("popup commit"));
     std::fs::remove_dir_all(dir).ok();
 }
