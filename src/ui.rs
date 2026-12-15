@@ -568,7 +568,6 @@ fn render_window(
         return;
     }
 
-    let line_numbers = editor.line_numbers;
     let git_info = if is_active { editor.git.clone() } else { None };
     let search_highlight = editor.search_highlight;
     let ai_suggestion = if is_active && editor.vim_mode == VimMode::Insert {
@@ -578,6 +577,7 @@ fn render_window(
     };
 
     let buffer = &mut editor.bufs[window.buf_idx];
+    let line_numbers = editor.line_numbers && buffer.kind != BufKind::Dired;
 
     let git_gutter_width = if buffer.kind == BufKind::File && buffer.git_tracked {
         1
@@ -1475,11 +1475,11 @@ fn render_commit_editor_popup(
         return None;
     }
 
-    let width = (area.width as usize * 8 / 10)
-        .clamp(24, 100)
+    let width = (area.width as usize * 85 / 100)
+        .clamp(24, 110)
         .min(area.width as usize) as u16;
-    let height = (area.height as usize * 5 / 8)
-        .clamp(7, 16)
+    let height = (area.height as usize * 3 / 4)
+        .clamp(7, 20)
         .min(area.height as usize) as u16;
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + area.height.saturating_sub(height) / 2;
