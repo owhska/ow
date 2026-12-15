@@ -1633,6 +1633,44 @@ fn every_emacs_binding_has_a_registered_command_handler() {
 }
 
 #[test]
+fn buffer_list_refreshes_when_buffers_change_and_preserves_selection() {
+    let mut editor = Editor::new();
+    keys(&mut editor, "C-x C-b");
+    let list_index = editor.cur;
+    let scratch_index = editor
+        .bufs
+        .iter()
+        .position(|buffer| buffer.name == "*scratch*")
+        .unwrap();
+    let scratch_name = editor.bufs[scratch_index].name.clone();
+    editor.buf_mut().cursor = Pos::new(1, 0);
+
+    editor.bufs[scratch_index].insert(Pos::default(), "first\nsecond");
+    assert!(editor.tick());
+    let listing = &editor.bufs[list_index];
+    let scratch_row = listing
+        .lines
+        .iter()
+        .find(|line| line.contains(&scratch_name))
+        .unwrap();
+    assert!(scratch_row.starts_with(" *"));
+    assert!(scratch_row.contains("    2  "));
+    assert!(matches!(
+        listing.meta.get(listing.cursor.line),
+        Some(LineMeta::Buf(name)) if name == &scratch_name
+    ));
+
+    editor.bufs.push(Buffer::new("new-buffer"));
+    assert!(editor.tick());
+    assert!(
+        editor.bufs[list_index]
+            .lines
+            .iter()
+            .any(|line| line.contains("new-buffer"))
+    );
+}
+
+#[test]
 fn diagnostic_navigation_supports_bracket_and_d_bracket_mappings() {
     let mut e = Editor::new();
     let path = PathBuf::from("src/main.rs");

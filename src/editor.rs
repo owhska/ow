@@ -802,6 +802,7 @@ fn directional_window_neighbor(
 // ----------------------------------------------------------------- editor
 pub struct Editor {
     pub bufs: Vec<Buffer>,
+    buffers_list_snapshot: Option<Vec<(String, bool, bool, usize, Option<PathBuf>)>>,
     pub cur: usize,
     pub prev_cur: Option<usize>,
     pub windows: Vec<Window>,
@@ -958,6 +959,7 @@ impl Editor {
         let init_win = Window::new(1, 0);
         let mut editor = Editor {
             bufs: vec![scratch],
+            buffers_list_snapshot: None,
             cur: 0,
             prev_cur: None,
             windows: vec![init_win],
@@ -4214,6 +4216,7 @@ impl Editor {
     /// Idle work. Returns true when the screen needs a redraw.
     pub fn tick(&mut self) -> bool {
         let mut redraw = self.poll_run();
+        redraw |= self.refresh_buffers_list_if_needed();
         redraw |= self.poll_git_info();
         redraw |= self.poll_git_marks();
         redraw |= self.poll_file_loads();

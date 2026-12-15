@@ -1587,6 +1587,13 @@ impl Editor {
     }
 
     fn list_buffers(&mut self) {
+        let (text, meta) = self.buffer_list_contents();
+        self.open_special("*Buffers*", BufKind::List, &text, meta, false);
+        self.buf_mut().cursor = Pos::new(1, 0);
+        self.buffers_list_snapshot = Some(self.buffer_list_state());
+    }
+
+    fn buffer_list_contents(&self) -> (String, Vec<LineMeta>) {
         let mut text = String::from(" MR  Name                     Lines  File\n");
         let mut meta = vec![LineMeta::None];
         for b in &self.bufs {
@@ -1603,8 +1610,72 @@ impl Editor {
         text.push_str("\n RET switch   d kill   q close\n");
         meta.push(LineMeta::None);
         meta.push(LineMeta::None);
-        self.open_special("*Buffers*", BufKind::List, &text, meta, false);
-        self.buf_mut().cursor = Pos::new(1, 0);
+        (text, meta)
+    }
+
+    fn buffer_list_state(&self) -> Vec<(String, bool, bool, usize, Option<PathBuf>)> {
+        self.bufs
+            .iter()
+            .map(|buffer| {
+                (
+                    buffer.name.clone(),
+                    buffer.modified,
+                    buffer.read_only,
+                    buffer.line_count(),
+                    buffer.path.clone(),
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn refresh_buffers_list_if_needed(&mut self) -> bool {
+        let state = self.buffer_list_state();
+        if self.buffers_list_snapshot.as_ref() == Some(&state) {
+            return false;
+        }
+
+        let Some(index) = self
+            .bufs
+            .iter()
+            .position(|buffer| buffer.name == "*Buffers*" && buffer.kind == BufKind::List)
+        else {
+            self.buffers_list_snapshot = None;
+            return false;
+        };
+
+        let (text, meta) = self.buffer_list_contents();
+        let old_cursor = self.bufs[index].cursor;
+        let old_top = self.bufs[index].top;
+        let selected = self.bufs[index]
+            .meta
+            .get(old_cursor.line)
+            .and_then(|item| match item {
+                LineMeta::Buf(name) => Some(name.clone()),
+                _ => None,
+            });
+
+        let buffer = &mut self.bufs[index];
+        buffer.set_special(&text, meta);
+        let selected_line = selected
+            .and_then(|name| {
+                buffer
+                    .meta
+                    .iter()
+                    .position(|item| matches!(item, LineMeta::Buf(entry) if entry == &name))
+            })
+            .unwrap_or(old_cursor.line);
+        buffer.cursor = buffer.clamp(Pos::new(selected_line, old_cursor.col));
+        buffer.top = old_top.min(buffer.line_count().saturating_sub(1));
+        let cursor = buffer.cursor;
+        let top = buffer.top;
+
+        for window in self.windows.iter_mut().filter(|window| window.buf_idx == index) {
+            window.cursor = cursor;
+            window.top = top;
+        }
+
+        self.buffers_list_snapshot = Some(self.buffer_list_state());
+        true
     }
 
     fn next_buffer(&mut self) {
