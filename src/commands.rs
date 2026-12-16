@@ -80,7 +80,9 @@ impl Editor {
     fn lsp_toggle(&mut self) {
         if self.lsp_enabled || self.lsp_session.is_some() {
             self.lsp_enabled = false;
-            let preference_error = crate::lsp::set_enabled_preference(false).err();
+            let preference_error = self
+                .set_boolean_preference(crate::ai::EditorBooleanSetting::LspEnabled, false)
+                .err();
             self.lsp_stop_session();
             self.say(preference_error.map_or_else(
                 || "LSP disabled".to_string(),
@@ -89,7 +91,9 @@ impl Editor {
             return;
         }
         self.lsp_enabled = true;
-        let preference_error = crate::lsp::set_enabled_preference(true).err();
+        let preference_error = self
+            .set_boolean_preference(crate::ai::EditorBooleanSetting::LspEnabled, true)
+            .err();
         if let Some(server) = self
             .buf()
             .path
@@ -152,7 +156,7 @@ impl Editor {
         let preference_error = if self.lsp_enabled {
             None
         } else {
-            match crate::lsp::set_enabled_preference(true) {
+            match self.set_boolean_preference(crate::ai::EditorBooleanSetting::LspEnabled, true) {
                 Ok(()) => {
                     self.lsp_enabled = true;
                     None
@@ -2071,6 +2075,7 @@ impl Editor {
         t.push_str("  SPC l w             toggle line wrap\n");
         t.push_str("  M-x toggle-line-numbers          toggle absolute line numbers\n");
         t.push_str("  M-x toggle-relative-line-numbers toggle relative line numbers\n");
+        t.push_str("  Editor preferences are saved in ~/.config/ow/ow.json\n");
         t.push_str("  SPC TAB / SPC S-TAB next / previous buffer\n");
         t.push_str("  SPC w w             save buffer\n");
         t.push_str("  SPC w q             close window (or quit if last)\n");
@@ -2086,7 +2091,7 @@ impl Editor {
         t.push_str("  SPC v r r           list references\n");
         t.push_str("  SPC v r n           rename symbol\n");
         t.push_str("  ]d / d[             next / previous diagnostic\n");
-        t.push_str("  M-x lsp             toggle LSP globally; auto-switch by file type; saved in ~/.config/ow/lsp\n");
+        t.push_str("  M-x lsp             toggle LSP globally; auto-switch by file type\n");
         t.push_str("  M-x lsp-servers     install / update a language server\n");
         t.push_str("  M-x lsp-diagnostics list workspace diagnostics\n");
         t.push_str("  Insert completion combines local/project and LSP suggestions\n");
@@ -2190,7 +2195,10 @@ impl Editor {
         match crate::formatting::format_on_save_enabled() {
             Ok(enabled) => {
                 let new_value = !enabled;
-                match crate::formatting::set_format_on_save_enabled(new_value) {
+                match self.set_boolean_preference(
+                    crate::ai::EditorBooleanSetting::FormatOnSave,
+                    new_value,
+                ) {
                     Ok(()) => self.say(format!(
                         "Automatic formatting on save {}",
                         if new_value { "enabled" } else { "disabled" }

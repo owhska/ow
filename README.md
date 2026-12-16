@@ -82,6 +82,22 @@ Crie `~/.config/ow/ow.json` com um provedor compatível com a API de chat da Ope
 
 Substitua os valores de exemplo. `caCert` é opcional; use-o para indicar o caminho de um certificado CA personalizado. No editor, execute `M-x ai-select-provider`, `M-x ai-select-model` e `M-x ai-set-api-key`; a chave é armazenada separadamente. O provedor deve aceitar requisições em `/chat/completions`.
 
+As opções booleanas do editor também ficam nesse arquivo:
+
+```json
+{
+  "editor": {
+    "theme": "solar",
+    "lineNumbers": true,
+    "relativeLineNumbers": false,
+    "formatOnSave": false,
+    "lspEnabled": true
+  }
+}
+```
+
+Mescle esse objeto com as outras configurações de `ow.json`; os comandos `M-x` atualizam as opções. Arquivos com listas, como bookmarks e histórico, continuam separados. Preferências antigas em arquivos `true`/`false` são migradas automaticamente.
+
 ## SQL via MCP
 
 Adicione a configuração `mcp` ao mesmo `ow.json`:
@@ -129,7 +145,7 @@ No explorador, `j/k` navegam, `Enter` abre, `c/x/p` copiam/recortam/colam, `r` r
 ## Outras ferramentas
 
 - **LSP:** `M-x lsp` ativa ou desativa o suporte globalmente e troca o servidor conforme o tipo de arquivo atual; `M-x lsp-servers` instala e gerencia servidores. `gd` vai à definição, `K` mostra documentação e `SPC v d` exibe diagnósticos.
-- **Realce e temas:** suporte a dezenas de linguagens. `M-x set-theme` seleciona temas como `ow`, `solar`, `ska`, `github-dark`, `basic` e `reverse`; `OW_THEME` pode definir o tema inicial.
+- **Realce e temas:** suporte a dezenas de linguagens. `M-x set-theme` seleciona temas como `ow`, `solar`, `ska`, `github-dark`, `basic` e `reverse`; o tema fica salvo em `ow.json` e `OW_THEME` pode sobrescrevê-lo.
 - **Formatação:** `M-x toggle-format-on-save` ativa a formatação ao salvar. Configure formatadores em `~/.config/ow/formater`, por exemplo `rust = rustfmt`.
 - **HTTP:** `M-x http-command` abre um buffer de requisição; `M-RET` ou `M-x http-send` envia. Use `M-x http-set-token` para definir um token Bearer.
 

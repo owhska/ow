@@ -935,18 +935,19 @@ impl Editor {
         let ai_config = crate::ai::load_config();
         #[cfg(test)]
         let ai_config = Ok(crate::ai::AiConfig::default());
+        let editor_settings = ai_config
+            .as_ref()
+            .map(|config| config.editor.clone())
+            .unwrap_or_default();
+        let line_numbers = editor_settings.line_numbers.unwrap_or(false);
+        let relative_line_numbers = editor_settings.relative_line_numbers.unwrap_or(false);
         #[cfg(not(test))]
-        let line_numbers = line_numbers_enabled().unwrap_or(false);
-        #[cfg(test)]
-        let line_numbers = false;
-        #[cfg(not(test))]
-        let relative_line_numbers = relative_line_numbers_enabled().unwrap_or(false);
-        #[cfg(test)]
-        let relative_line_numbers = false;
-        #[cfg(not(test))]
-        let (lsp_enabled, lsp_preference_error) = match crate::lsp::enabled_preference() {
-            Ok(enabled) => (enabled, None),
-            Err(error) => (false, Some(error)),
+        let (lsp_enabled, lsp_preference_error) = match &ai_config {
+            Ok(config) => (config.editor.lsp_enabled.unwrap_or(false), None),
+            Err(error) => (
+                false,
+                Some(format!("Could not load editor settings: {error}")),
+            ),
         };
         #[cfg(test)]
         let (lsp_enabled, lsp_preference_error): (bool, Option<String>) = (false, None);
@@ -1108,7 +1109,7 @@ impl Editor {
 
     pub(crate) fn toggle_line_numbers_cmd(&mut self) {
         let new_value = !self.line_numbers;
-        match set_line_numbers_enabled(new_value) {
+        match self.set_boolean_preference(crate::ai::EditorBooleanSetting::LineNumbers, new_value) {
             Ok(()) => {
                 self.line_numbers = new_value;
                 let s = if new_value { "on" } else { "off" };
@@ -1120,7 +1121,10 @@ impl Editor {
 
     pub(crate) fn toggle_relative_line_numbers_cmd(&mut self) {
         let new_value = !self.relative_line_numbers;
-        match set_relative_line_numbers_enabled(new_value) {
+        match self.set_boolean_preference(
+            crate::ai::EditorBooleanSetting::RelativeLineNumbers,
+            new_value,
+        ) {
             Ok(()) => {
                 self.relative_line_numbers = new_value;
                 let state = if new_value { "on" } else { "off" };
@@ -1128,6 +1132,19 @@ impl Editor {
             }
             Err(error) => self.say(format!("Could not update relative line numbers: {error}")),
         }
+    }
+
+    pub(crate) fn set_boolean_preference(
+        &mut self,
+        setting: crate::ai::EditorBooleanSetting,
+        value: bool,
+    ) -> Result<(), String> {
+        let mut config = crate::ai::load_config()?;
+        config.editor.set(setting, value);
+        crate::ai::save_config(&config)?;
+        self.ai_config = Ok(config);
+        self.ai_config_error_shown = false;
+        Ok(())
     }
 
     pub(crate) fn ai_select_provider_cmd(&mut self) {
@@ -6384,54 +6401,6 @@ impl Editor {
             Err(e) => self.say(e),
         }
     }
-}
-
-pub(crate) fn line_numbers_enabled() -> Result<bool, String> {
-    let path = ow_config_dir().join("line-numbers");
-    match std::fs::read_to_string(&path) {
-        Ok(value) => match value.trim() {
-            "true" => Ok(true),
-            "false" => Ok(false),
-            _ => Err(format!("{} must contain `true` or `false`", path.display())),
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(format!("could not read {}: {error}", path.display())),
-    }
-}
-
-pub(crate) fn set_line_numbers_enabled(enabled: bool) -> Result<(), String> {
-    let path = ow_config_dir().join("line-numbers");
-    let parent = path
-        .parent()
-        .ok_or_else(|| "invalid line-numbers config path".to_string())?;
-    std::fs::create_dir_all(parent)
-        .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
-    std::fs::write(&path, enabled.to_string())
-        .map_err(|error| format!("could not save {}: {error}", path.display()))
-}
-
-pub(crate) fn relative_line_numbers_enabled() -> Result<bool, String> {
-    let path = ow_config_dir().join("relative-line-numbers");
-    match std::fs::read_to_string(&path) {
-        Ok(value) => match value.trim() {
-            "true" => Ok(true),
-            "false" => Ok(false),
-            _ => Err(format!("{} must contain `true` or `false`", path.display())),
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(format!("could not read {}: {error}", path.display())),
-    }
-}
-
-pub(crate) fn set_relative_line_numbers_enabled(enabled: bool) -> Result<(), String> {
-    let path = ow_config_dir().join("relative-line-numbers");
-    let parent = path
-        .parent()
-        .ok_or_else(|| "invalid relative-line-numbers config path".to_string())?;
-    std::fs::create_dir_all(parent)
-        .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
-    std::fs::write(&path, enabled.to_string())
-        .map_err(|error| format!("could not save {}: {error}", path.display()))
 }
 
 pub(crate) fn ow_config_dir() -> PathBuf {

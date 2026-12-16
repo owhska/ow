@@ -844,37 +844,6 @@ pub fn file_uri(path: &Path) -> Result<String, String> {
         .map_err(|()| format!("Invalid file path: {}", path.display()))
 }
 
-pub fn enabled_preference() -> Result<bool, String> {
-    read_enabled_preference(&crate::editor::ow_config_dir().join("lsp"))
-}
-
-fn read_enabled_preference(path: &Path) -> Result<bool, String> {
-    match std::fs::read_to_string(&path) {
-        Ok(value) => match value.trim() {
-            "true" => Ok(true),
-            "false" => Ok(false),
-            _ => Err(format!("{} must contain `true` or `false`", path.display())),
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(format!("could not read {}: {error}", path.display())),
-    }
-}
-
-pub fn set_enabled_preference(enabled: bool) -> Result<(), String> {
-    let path = crate::editor::ow_config_dir().join("lsp");
-    write_enabled_preference(&path, enabled)
-}
-
-fn write_enabled_preference(path: &Path, enabled: bool) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| "invalid LSP preference path".to_string())?;
-    std::fs::create_dir_all(parent)
-        .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
-    std::fs::write(&path, enabled.to_string())
-        .map_err(|error| format!("could not save {}: {error}", path.display()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -906,30 +875,5 @@ mod tests {
         assert_eq!(language_id(server, Path::new("app.jsx")), "javascriptreact");
         let vtsls = server_for_path_with_id(Path::new("app.jsx"), "vtsls").unwrap();
         assert_eq!(language_id(vtsls, Path::new("app.jsx")), "javascriptreact");
-    }
-
-    #[test]
-    fn persists_lsp_enabled_preference() {
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
-            "ow-lsp-preference-{}-{}",
-            std::process::id(),
-            timestamp
-        ));
-        std::fs::create_dir_all(&directory).unwrap();
-        let path = directory.join("lsp");
-
-        assert!(!read_enabled_preference(&path).unwrap());
-        write_enabled_preference(&path, true).unwrap();
-        assert!(read_enabled_preference(&path).unwrap());
-        write_enabled_preference(&path, false).unwrap();
-        assert!(!read_enabled_preference(&path).unwrap());
-        std::fs::write(&path, "yes").unwrap();
-        assert!(read_enabled_preference(&path).is_err());
-
-        std::fs::remove_dir_all(directory).unwrap();
     }
 }

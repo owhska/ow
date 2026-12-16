@@ -1625,7 +1625,7 @@ fn describe_bindings_documents_lsp_shortcuts() {
             "missing {binding} in describe-bindings"
         );
     }
-    assert!(help.contains("~/.config/ow/lsp"));
+    assert!(help.contains("~/.config/ow/ow.json"));
     for unbound in ["C-l", "M-g g", "M-g M-g", "q / @"] {
         assert!(
             !help.contains(unbound),

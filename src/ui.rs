@@ -853,11 +853,11 @@ fn render_window(
             }
         }
 
-        let segments = if editor.wrap {
-            crate::editor::wrap_segments(&line, tab_width, text_width)
-        } else {
-            vec![(left, left.saturating_add(text_width))]
-        };
+        let wrapped_segments = editor
+            .wrap
+            .then(|| crate::editor::wrap_segments(&line, tab_width, text_width));
+        let single_segment = [(left, left.saturating_add(text_width))];
+        let segments = wrapped_segments.as_deref().unwrap_or(&single_segment);
         let first_segment = if editor.wrap && line_index == top {
             segments
                 .iter()

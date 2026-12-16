@@ -18,41 +18,8 @@ pub struct FormatResult {
     pub text: String,
 }
 
-fn parse_enabled(value: &str) -> Result<bool, String> {
-    match value.trim() {
-        "true" => Ok(true),
-        "false" => Ok(false),
-        _ => Err("expected `true` or `false`".to_string()),
-    }
-}
-
-fn read_enabled(path: &Path) -> Result<bool, String> {
-    match std::fs::read_to_string(path) {
-        Ok(value) => parse_enabled(&value)
-            .map_err(|_| format!("{} must contain `true` or `false`", path.display())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(format!("could not read {}: {error}", path.display())),
-    }
-}
-
-fn write_enabled(path: &Path, enabled: bool) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| "invalid format-on-save path".to_string())?;
-    std::fs::create_dir_all(parent)
-        .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
-    std::fs::write(path, enabled.to_string())
-        .map_err(|error| format!("could not save {}: {error}", path.display()))
-}
-
 pub fn format_on_save_enabled() -> Result<bool, String> {
-    let path = crate::editor::ow_config_dir().join("format-on-save");
-    read_enabled(&path)
-}
-
-pub fn set_format_on_save_enabled(enabled: bool) -> Result<(), String> {
-    let path = crate::editor::ow_config_dir().join("format-on-save");
-    write_enabled(&path, enabled)
+    crate::ai::boolean_setting(crate::ai::EditorBooleanSetting::FormatOnSave)
 }
 
 fn parse_config(contents: &str) -> Result<HashMap<String, FormatterRule>, String> {
@@ -506,31 +473,6 @@ mod tests {
         );
         assert_eq!(filetype_for_path(Path::new("script.py")), "python");
         assert_eq!(filetype_for_path(Path::new("Dockerfile")), "dockerfile");
-    }
-
-    #[test]
-    fn format_on_save_preference_accepts_only_boolean_values() {
-        assert!(parse_enabled("true\n").unwrap());
-        assert!(!parse_enabled("false").unwrap());
-        assert!(parse_enabled("yes").is_err());
-    }
-
-    #[test]
-    fn format_on_save_preference_is_persisted() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let directory =
-            std::env::temp_dir().join(format!("ow-format-pref-{}-{unique}", std::process::id()));
-        let path = directory.join("format-on-save");
-        assert!(!read_enabled(&path).unwrap());
-        write_enabled(&path, true).unwrap();
-        assert!(read_enabled(&path).unwrap());
-        write_enabled(&path, false).unwrap();
-        assert!(!read_enabled(&path).unwrap());
-        std::fs::remove_file(path).unwrap();
-        std::fs::remove_dir(directory).unwrap();
     }
 
     #[test]

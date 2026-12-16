@@ -24,8 +24,71 @@ pub struct AiConfig {
     pub active_model: Option<String>,
     #[serde(rename = "mcp")]
     pub mcp: BTreeMap<String, crate::mcp::McpServerConfig>,
+    #[serde(skip_serializing_if = "EditorSettings::is_empty")]
+    pub editor: EditorSettings,
     #[serde(flatten)]
     extra: Map<String, Value>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum EditorBooleanSetting {
+    LineNumbers,
+    RelativeLineNumbers,
+    FormatOnSave,
+    LspEnabled,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct EditorSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    #[serde(rename = "lineNumbers", skip_serializing_if = "Option::is_none")]
+    pub line_numbers: Option<bool>,
+    #[serde(
+        rename = "relativeLineNumbers",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub relative_line_numbers: Option<bool>,
+    #[serde(rename = "formatOnSave", skip_serializing_if = "Option::is_none")]
+    pub format_on_save: Option<bool>,
+    #[serde(rename = "lspEnabled", skip_serializing_if = "Option::is_none")]
+    pub lsp_enabled: Option<bool>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+impl EditorSettings {
+    fn is_empty(&self) -> bool {
+        self.theme.is_none()
+            && self.line_numbers.is_none()
+            && self.relative_line_numbers.is_none()
+            && self.format_on_save.is_none()
+            && self.lsp_enabled.is_none()
+            && self.extra.is_empty()
+    }
+
+    fn get(&self, setting: EditorBooleanSetting) -> Option<bool> {
+        match setting {
+            EditorBooleanSetting::LineNumbers => self.line_numbers,
+            EditorBooleanSetting::RelativeLineNumbers => self.relative_line_numbers,
+            EditorBooleanSetting::FormatOnSave => self.format_on_save,
+            EditorBooleanSetting::LspEnabled => self.lsp_enabled,
+        }
+    }
+
+    pub(crate) fn set(&mut self, setting: EditorBooleanSetting, value: bool) {
+        match setting {
+            EditorBooleanSetting::LineNumbers => self.line_numbers = Some(value),
+            EditorBooleanSetting::RelativeLineNumbers => self.relative_line_numbers = Some(value),
+            EditorBooleanSetting::FormatOnSave => self.format_on_save = Some(value),
+            EditorBooleanSetting::LspEnabled => self.lsp_enabled = Some(value),
+        }
+    }
+
+    pub(crate) fn set_theme(&mut self, theme: String) {
+        self.theme = Some(theme);
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -66,10 +129,6 @@ pub fn config_path() -> PathBuf {
     crate::editor::ow_config_dir().join("ow.json")
 }
 
-fn legacy_config_path() -> PathBuf {
-    crate::editor::ow_config_dir().join("ai.json")
-}
-
 pub fn prompt_path() -> PathBuf {
     crate::editor::ow_config_dir().join("prompt")
 }
@@ -88,12 +147,16 @@ fn read_custom_prompt(path: &Path) -> Result<Option<String>, String> {
 }
 
 pub fn load_config() -> Result<AiConfig, String> {
-    let path = config_path();
-    match fs::read_to_string(&path) {
+    load_config_from_dir(&crate::editor::ow_config_dir())
+}
+
+fn load_config_from_dir(directory: &Path) -> Result<AiConfig, String> {
+    let path = directory.join("ow.json");
+    let mut config = match fs::read_to_string(&path) {
         Ok(contents) => serde_json::from_str(&contents)
             .map_err(|error| format!("Could not parse {}: {error}", path.display())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let legacy_path = legacy_config_path();
+            let legacy_path = directory.join("ai.json");
             match fs::read_to_string(&legacy_path) {
                 Ok(contents) => serde_json::from_str(&contents)
                     .map_err(|error| format!("Could not parse {}: {error}", legacy_path.display())),
@@ -104,11 +167,16 @@ pub fn load_config() -> Result<AiConfig, String> {
             }
         }
         Err(error) => Err(format!("Could not read {}: {error}", path.display())),
-    }
+    }?;
+    migrate_legacy_editor_settings(&mut config, directory, &path)?;
+    Ok(config)
 }
 
 pub fn save_config(config: &AiConfig) -> Result<(), String> {
-    let path = config_path();
+    save_config_at(config, &config_path())
+}
+
+fn save_config_at(config: &AiConfig, path: &Path) -> Result<(), String> {
     let directory = path
         .parent()
         .ok_or("AI config path has no parent directory")?;
@@ -116,8 +184,88 @@ pub fn save_config(config: &AiConfig) -> Result<(), String> {
         .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
     let contents = serde_json::to_string_pretty(config)
         .map_err(|error| format!("Could not serialize AI configuration: {error}"))?;
-    fs::write(&path, format!("{contents}\n"))
+    fs::write(path, format!("{contents}\n"))
         .map_err(|error| format!("Could not write {}: {error}", path.display()))
+}
+
+pub fn boolean_setting(setting: EditorBooleanSetting) -> Result<bool, String> {
+    Ok(load_config()?.editor.get(setting).unwrap_or(false))
+}
+
+pub fn set_editor_theme(theme: &str) -> Result<(), String> {
+    let mut config = load_config()?;
+    config.editor.set_theme(theme.to_string());
+    save_config(&config)
+}
+
+fn migrate_legacy_editor_settings(
+    config: &mut AiConfig,
+    directory: &Path,
+    config_path: &Path,
+) -> Result<(), String> {
+    let legacy_settings = [
+        ("line-numbers", EditorBooleanSetting::LineNumbers),
+        (
+            "relative-line-numbers",
+            EditorBooleanSetting::RelativeLineNumbers,
+        ),
+        ("format-on-save", EditorBooleanSetting::FormatOnSave),
+        ("lsp", EditorBooleanSetting::LspEnabled),
+    ];
+    let mut legacy_paths = Vec::new();
+    let mut changed = false;
+
+    for (filename, setting) in legacy_settings {
+        let path = directory.join(filename);
+        let contents = match fs::read_to_string(&path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
+        };
+        if config.editor.get(setting).is_none() {
+            let value = match contents.trim() {
+                "true" => true,
+                "false" => false,
+                _ => {
+                    return Err(format!("{} must contain `true` or `false`", path.display()));
+                }
+            };
+            config.editor.set(setting, value);
+            changed = true;
+        }
+        legacy_paths.push(path);
+    }
+
+    let legacy_theme = directory.join("theme");
+    match fs::read_to_string(&legacy_theme) {
+        Ok(theme) => {
+            if config.editor.theme.is_none() {
+                config.editor.set_theme(theme.trim().to_string());
+                changed = true;
+            }
+            legacy_paths.push(legacy_theme);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!(
+                "Could not read {}: {error}",
+                legacy_theme.display()
+            ));
+        }
+    }
+
+    if changed {
+        save_config_at(config, config_path)?;
+    }
+    for path in legacy_paths {
+        fs::remove_file(&path).map_err(|error| {
+            format!(
+                "Could not remove migrated setting {}: {error}",
+                path.display()
+            )
+        })?;
+    }
+    Ok(())
 }
 
 fn provider_key_path(provider_id: &str) -> PathBuf {
@@ -360,6 +508,70 @@ mod tests {
         }
       }
     }"#;
+
+    #[test]
+    fn migrates_editor_preferences_into_ow_json_without_moving_lists() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "ow-settings-migration-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("ow.json"),
+            r#"{
+              "provider": {},
+              "mcp": {},
+              "customList": ["kept"],
+              "editor": {"lspEnabled": true, "futureOption": "kept"}
+            }"#,
+        )
+        .unwrap();
+        fs::write(directory.join("line-numbers"), "true\n").unwrap();
+        fs::write(directory.join("relative-line-numbers"), "false\n").unwrap();
+        fs::write(directory.join("format-on-save"), "true\n").unwrap();
+        fs::write(directory.join("lsp"), "false\n").unwrap();
+        fs::write(directory.join("theme"), "solar\n").unwrap();
+        fs::write(directory.join("bookmarks"), "/tmp/example.rs\n").unwrap();
+
+        let mut config = load_config_from_dir(&directory).unwrap();
+        assert_eq!(config.editor.theme.as_deref(), Some("solar"));
+        assert_eq!(config.editor.line_numbers, Some(true));
+        assert_eq!(config.editor.relative_line_numbers, Some(false));
+        assert_eq!(config.editor.format_on_save, Some(true));
+        assert_eq!(config.editor.lsp_enabled, Some(true));
+
+        let saved: Value =
+            serde_json::from_str(&fs::read_to_string(directory.join("ow.json")).unwrap()).unwrap();
+        assert_eq!(saved["customList"], json!(["kept"]));
+        assert_eq!(saved["editor"]["futureOption"], "kept");
+        assert_eq!(saved["editor"]["theme"], "solar");
+        assert_eq!(saved["editor"]["lineNumbers"], true);
+        assert_eq!(
+            fs::read_to_string(directory.join("bookmarks")).unwrap(),
+            "/tmp/example.rs\n"
+        );
+        for old_setting in [
+            "line-numbers",
+            "relative-line-numbers",
+            "format-on-save",
+            "lsp",
+            "theme",
+        ] {
+            assert!(!directory.join(old_setting).exists());
+        }
+
+        config.editor.set(EditorBooleanSetting::FormatOnSave, false);
+        save_config_at(&config, &directory.join("ow.json")).unwrap();
+        let saved: Value =
+            serde_json::from_str(&fs::read_to_string(directory.join("ow.json")).unwrap()).unwrap();
+        assert_eq!(saved["editor"]["formatOnSave"], false);
+
+        fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn reads_openai_compatible_provider_config_and_preserves_provider_fields() {

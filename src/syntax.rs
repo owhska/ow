@@ -63,9 +63,11 @@ fn resolve_theme_name(name: &str, themes: &ThemeSet) -> Option<String> {
 fn active_theme() -> &'static RwLock<String> {
     ACTIVE_THEME.get_or_init(|| {
         let theme_set = themes();
-        let requested = std::env::var("OW_THEME")
-            .ok()
-            .or_else(|| std::fs::read_to_string(crate::editor::ow_config_dir().join("theme")).ok());
+        let requested = std::env::var("OW_THEME").ok().or_else(|| {
+            crate::ai::load_config()
+                .ok()
+                .and_then(|config| config.editor.theme)
+        });
         let name = requested
             .as_deref()
             .and_then(|name| resolve_theme_name(name, theme_set))
@@ -601,12 +603,7 @@ pub fn set_theme(name: &str) -> Result<String, String> {
     let Some(name) = resolve_theme_name(name, theme_set) else {
         return Err(format!("Unknown theme: {name}"));
     };
-    let file = crate::editor::ow_config_dir().join("theme");
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("Could not save theme: {error}"))?;
-    }
-    std::fs::write(&file, &name).map_err(|error| format!("Could not save theme: {error}"))?;
+    crate::ai::set_editor_theme(&name)?;
     *active_theme().write().unwrap() = name.clone();
     Ok(name)
 }
