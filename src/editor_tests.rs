@@ -1580,6 +1580,18 @@ fn lsp_diagnostic_float_leader_binding_shows_current_line() {
 }
 
 #[test]
+fn lsp_remains_globally_enabled_on_unsupported_file_types() {
+    let mut editor = Editor::new();
+    editor.buf_mut().kind = BufKind::File;
+    editor.buf_mut().path = Some(PathBuf::from("notes.txt"));
+    editor.lsp_enabled = true;
+
+    editor.lsp_ensure_for_current_buffer();
+
+    assert!(editor.lsp_enabled);
+}
+
+#[test]
 fn configured_lsp_leader_mappings_reach_their_handlers() {
     let mut e = Editor::new();
 

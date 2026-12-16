@@ -128,7 +128,7 @@ No explorador, `j/k` navegam, `Enter` abre, `c/x/p` copiam/recortam/colam, `r` r
 
 ## Outras ferramentas
 
-- **LSP:** `M-x lsp` inicia ou encerra o servidor; `M-x lsp-servers` instala e gerencia servidores. `gd` vai à definição, `K` mostra documentação e `SPC v d` exibe diagnósticos.
+- **LSP:** `M-x lsp` ativa ou desativa o suporte globalmente e troca o servidor conforme o tipo de arquivo atual; `M-x lsp-servers` instala e gerencia servidores. `gd` vai à definição, `K` mostra documentação e `SPC v d` exibe diagnósticos.
 - **Realce e temas:** suporte a dezenas de linguagens. `M-x set-theme` seleciona temas como `ow`, `solar`, `ska`, `github-dark`, `basic` e `reverse`; `OW_THEME` pode definir o tema inicial.
 - **Formatação:** `M-x toggle-format-on-save` ativa a formatação ao salvar. Configure formatadores em `~/.config/ow/formater`, por exemplo `rust = rustfmt`.
 - **HTTP:** `M-x http-command` abre um buffer de requisição; `M-RET` ou `M-x http-send` envia. Use `M-x http-set-token` para definir um token Bearer.

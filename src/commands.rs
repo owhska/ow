@@ -88,11 +88,25 @@ impl Editor {
             ));
             return;
         }
-        let Some(server) = self.buf().path.as_deref().and_then(crate::lsp::server_for_path) else {
-            self.say("No LSP server is configured for this file type");
-            return;
-        };
-        self.lsp_activate_server(server.id);
+        self.lsp_enabled = true;
+        let preference_error = crate::lsp::set_enabled_preference(true).err();
+        if let Some(server) = self
+            .buf()
+            .path
+            .as_deref()
+            .and_then(crate::lsp::server_for_path)
+        {
+            self.lsp_activate_server(server.id);
+            if let Some(error) = preference_error {
+                let message = self.msg.clone();
+                self.say(format!("{message}; could not save LSP preference: {error}"));
+            }
+        } else {
+            self.say(preference_error.map_or_else(
+                || "LSP enabled globally; servers start automatically for supported file types".to_string(),
+                |error| format!("LSP enabled globally; could not save preference: {error}"),
+            ));
+        }
     }
 
     fn lsp_stop_session(&mut self) {
@@ -153,13 +167,36 @@ impl Editor {
     }
 
     pub(crate) fn lsp_ensure_for_current_buffer(&mut self) {
-        if !self.lsp_enabled || self.buf().kind != BufKind::File {
+        if !self.lsp_enabled {
             return;
         }
-        let Some(path) = self.buf().path.clone() else { return };
-        let Some(server) = crate::lsp::server_for_path(&path) else { return };
-        if self.lsp_session.as_ref().is_some_and(|session| session.server_id == server.id) {
+        if self.buf().kind != BufKind::File {
+            if self.lsp_session.is_some() {
+                self.lsp_stop_session();
+            }
             return;
+        }
+        let Some(path) = self.buf().path.clone() else {
+            if self.lsp_session.is_some() {
+                self.lsp_stop_session();
+            }
+            return;
+        };
+        let Some(server) = crate::lsp::server_for_path(&path) else {
+            if self.lsp_session.is_some() {
+                self.lsp_stop_session();
+            }
+            return;
+        };
+        if self
+            .lsp_session
+            .as_ref()
+            .is_some_and(|session| session.server_id == server.id)
+        {
+            return;
+        }
+        if self.lsp_session.is_some() {
+            self.lsp_stop_session();
         }
         self.lsp_activate_server(server.id);
     }
@@ -2049,7 +2086,7 @@ impl Editor {
         t.push_str("  SPC v r r           list references\n");
         t.push_str("  SPC v r n           rename symbol\n");
         t.push_str("  ]d / d[             next / previous diagnostic\n");
-        t.push_str("  M-x lsp             toggle LSP; preference saved in ~/.config/ow/lsp\n");
+        t.push_str("  M-x lsp             toggle LSP globally; auto-switch by file type; saved in ~/.config/ow/lsp\n");
         t.push_str("  M-x lsp-servers     install / update a language server\n");
         t.push_str("  M-x lsp-diagnostics list workspace diagnostics\n");
         t.push_str("  Insert completion combines local/project and LSP suggestions\n");
