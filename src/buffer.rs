@@ -59,6 +59,20 @@ pub enum BufKind {
     Image,
 }
 
+impl BufKind {
+    /// Returns true if line numbers should be displayed for this buffer kind.
+    pub fn shows_line_numbers(self) -> bool {
+        !matches!(
+            self,
+            BufKind::Dired
+                | BufKind::GitStatus
+                | BufKind::GitLog
+                | BufKind::GitDiff
+                | BufKind::GitBlame
+        )
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ImageRenderMode {
     Quadrants,

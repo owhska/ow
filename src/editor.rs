@@ -3890,7 +3890,8 @@ impl Editor {
         } else {
             0
         };
-        let ln = if (self.line_numbers || self.relative_line_numbers) && b.kind != BufKind::Dired {
+        let ln = if (self.line_numbers || self.relative_line_numbers) && b.kind.shows_line_numbers()
+        {
             b.line_count().to_string().len() + 1
         } else {
             0
@@ -5240,7 +5241,7 @@ impl Editor {
                         0
                     };
                     let gl = if (self.line_numbers || self.relative_line_numbers)
-                        && b.kind != BufKind::Dired
+                        && b.kind.shows_line_numbers()
                     {
                         b.line_count().to_string().len() + 1
                     } else {
@@ -5278,7 +5279,7 @@ impl Editor {
                         0
                     };
                     let gl = if (self.line_numbers || self.relative_line_numbers)
-                        && b.kind != BufKind::Dired
+                        && b.kind.shows_line_numbers()
                     {
                         b.line_count().to_string().len() + 1
                     } else {

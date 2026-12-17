@@ -608,7 +608,7 @@ fn render_window(
 
     let buffer = &mut editor.bufs[window.buf_idx];
     let line_numbers =
-        (editor.line_numbers || editor.relative_line_numbers) && buffer.kind != BufKind::Dired;
+        (editor.line_numbers || editor.relative_line_numbers) && buffer.kind.shows_line_numbers();
 
     let git_gutter_width = if buffer.kind == BufKind::File && buffer.git_tracked {
         1
@@ -1941,6 +1941,40 @@ mod tests {
         assert_eq!(frame[(2, 1)].symbol(), "c");
         assert_eq!(frame[(0, 2)].symbol(), "1");
         assert_eq!(frame[(2, 2)].symbol(), "l");
+    }
+
+    #[test]
+    fn dired_and_git_buffers_hide_line_numbers() {
+        for kind in [
+            BufKind::Dired,
+            BufKind::GitStatus,
+            BufKind::GitLog,
+            BufKind::GitDiff,
+            BufKind::GitBlame,
+        ] {
+            let mut editor = Editor::new();
+            editor.buf_mut().kind = kind;
+            editor.buf_mut().set_text("alpha\nbeta");
+            editor.line_numbers = true;
+            editor.relative_line_numbers = true;
+            assert_eq!(editor.gutter(), (0, 0));
+
+            let rect = Rect::new(0, 0, 20, 5);
+            let mut frame = ratatui::buffer::Buffer::empty(rect);
+            let mut cursor_position = None;
+            render_window(
+                &mut frame,
+                &mut editor,
+                &Window::new(0, 0),
+                rect,
+                true,
+                None,
+                &mut cursor_position,
+            );
+
+            assert_eq!(frame[(0, 0)].symbol(), "a");
+            assert_eq!(frame[(0, 1)].symbol(), "b");
+        }
     }
 
     #[test]
