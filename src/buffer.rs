@@ -195,7 +195,7 @@ impl Buffer {
             hl: Highlighter::plain(),
             meta: Vec::new(),
             use_tabs: false,
-            tab_width: 8,
+            tab_width: 4,
             indent_unit: 4,
             git_marks: Vec::new(),
             git_marks_version: u64::MAX,
