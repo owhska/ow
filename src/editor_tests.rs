@@ -534,6 +534,32 @@ fn meta_q_quits_like_c_x_c_c_and_prompts_for_modified_files() {
 }
 
 #[test]
+fn delete_file_with_confirmation() {
+    let dir = tmpdir("delete-confirm");
+    let path = dir.join("sample.txt");
+    std::fs::write(&path, "hello\n").unwrap();
+
+    let mut e = editor_in(&dir);
+
+    // Pressing 'n' cancels deletion and keeps the file
+    e.delete_file(path.clone());
+    assert!(matches!(e.mode, Mode::YesNo(_)));
+    assert!(path.exists());
+    keys(&mut e, "n");
+    assert!(matches!(e.mode, Mode::Normal));
+    assert!(path.exists());
+
+    // Pressing 'y' confirms deletion and removes the file
+    e.delete_file(path.clone());
+    assert!(matches!(e.mode, Mode::YesNo(_)));
+    keys(&mut e, "y");
+    assert!(matches!(e.mode, Mode::Normal));
+    assert!(!path.exists());
+
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn reloads_open_buffer_after_external_file_change() {
     let dir = tmpdir("external-change");
     let path = dir.join("external.txt");

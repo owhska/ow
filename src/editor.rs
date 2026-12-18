@@ -313,6 +313,7 @@ pub enum YAct {
     Quit,
     KillBuf(usize),
     Restore(String),
+    DeleteFile(PathBuf),
 }
 
 pub struct YesNo {
@@ -3719,6 +3720,24 @@ impl Editor {
             ));
             return;
         }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_else(|| path.to_string_lossy());
+        self.mode = Mode::YesNo(YesNo {
+            q: format!("Delete {name}? (y or n) "),
+            act: YAct::DeleteFile(path),
+        });
+    }
+
+    fn delete_file_now(&mut self, path: PathBuf) {
+        if !path_exists(path.as_path()) {
+            self.say(format!(
+                "Delete failed: {} no longer exists",
+                path.display()
+            ));
+            return;
+        }
         match remove_path_recursive(&path) {
             Err(err) => self.say(format!("Delete failed: {err}")),
             Ok(()) => {
@@ -5439,6 +5458,7 @@ impl Editor {
                     }
                 }
                 YAct::Restore(rel) => self.restore_file_now(&rel),
+                YAct::DeleteFile(path) => self.delete_file_now(path),
             },
             "n" | "N" | "C-g" | "ESC" => self.say("Cancelled"),
             _ => self.mode = Mode::YesNo(y),
